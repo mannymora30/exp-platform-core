@@ -1,7 +1,7 @@
 # Repository plan
 
 The paths below are the target layout, not a claim that later phases exist.
-Phase 0 contains only the brief and the four blueprint files under docs/.
+Phase 0 contained the brief and four blueprint files. The initial migration now owns the DDL.
 
 ```text
 exp-platform-core/
@@ -9,7 +9,8 @@ exp-platform-core/
 ├── docs/
 │   ├── FILE_TREE.md
 │   ├── API.md
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   └── PHASE2.md
 ├── .gitignore
 ├── pyproject.toml
 ├── uv.lock
@@ -23,6 +24,7 @@ exp-platform-core/
 │   │   └── statistics.py
 │   ├── db/
 │   │   ├── __init__.py
+│   │   ├── keys.py
 │   │   ├── tables.py
 │   │   ├── repositories.py
 │   │   └── sql/
@@ -53,8 +55,14 @@ exp-platform-core/
 ├── tests/
 │   ├── unit/
 │   │   ├── test_assignment.py
+│   │   ├── test_assignment_distribution.py
+│   │   ├── test_assignment_properties.py
 │   │   └── test_lifecycle.py
 │   ├── integration/
+│   │   ├── conftest.py
+│   │   ├── test_concurrency.py
+│   │   ├── test_migrations.py
+│   │   ├── test_http.py
 │   │   ├── test_experiments.py
 │   │   ├── test_ingestion.py
 │   │   ├── test_metric_sql.py
