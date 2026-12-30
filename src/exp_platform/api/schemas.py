@@ -77,7 +77,7 @@ def valid_metrics(values: list[Metric]) -> list[Metric]:
 
 
 Arms = Annotated[
-    list[Arm], Field(min_length=2, max_length=10000), AfterValidator(valid_arms)
+    list[Arm], Field(min_length=2, max_length=20), AfterValidator(valid_arms)
 ]
 Metrics = Annotated[
     list[Metric], Field(min_length=1, max_length=2), AfterValidator(valid_metrics)

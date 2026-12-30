@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
-from test_experiments import BASE, seed
+from test_experiments import BASE, draft, seed
 from test_http import PATH, PRIVATE, safe
 
 from exp_platform.db.keys import digest
@@ -174,3 +174,43 @@ def test_pool_timeout(db: Engine, admin: dict[str, str]) -> None:
             safe(api.get(BASE), 503)
     finally:
         limited.dispose()
+
+
+def test_variant_limit(client: TestClient) -> None:
+    seed(client)
+    arms = [{"key": f"arm{i}", "weight_bps": 500} for i in range(20)]
+    data = {**draft("many"), "variants": arms}
+    assert client.post(BASE, json=data).status_code == 201
+    over = [
+        *arms[:-1],
+        {"key": "arm19", "weight_bps": 250},
+        {"key": "arm20", "weight_bps": 250},
+    ]
+    safe(client.post(BASE, json={**draft("large"), "variants": over}), 422)
+    safe(client.patch(BASE + "/many", json={"version": 1, "variants": over}), 422)
+    assert client.get(BASE + "/many").json()["variants"] == arms
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_body_limit(client: TestClient, method: str) -> None:
+    seed(client)
+    url = BASE if method == "POST" else BASE + "/ranking-v1"
+    payload = (
+        draft("limit") if method == "POST" else {"version": 1, "traffic_bps": 2000}
+    )
+    raw = json.dumps(payload).encode().ljust(1048576)
+    headers = {"Content-Type": "application/json"}
+    assert client.request(method, url, content=raw, headers=headers).status_code == (
+        201 if method == "POST" else 200
+    )
+    safe(client.request(method, url, content=raw + b" ", headers=headers), 413)
+    for declared in ({}, {"Content-Length": "1"}):
+        result = client.request(
+            method,
+            url,
+            content=iter([raw[:500000], raw[500000:], b" "]),
+            headers={**headers, **declared},
+        )
+        safe(result, 413)
+        if not declared:
+            assert "content-length" not in result.request.headers

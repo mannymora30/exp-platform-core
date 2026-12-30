@@ -2,13 +2,66 @@ from collections.abc import Callable
 from time import monotonic
 from uuid import uuid4
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from sqlalchemy import Engine
-from starlette.middleware.base import RequestResponseEndpoint
+from starlette.datastructures import MutableHeaders
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from exp_platform.api.errors import configure_errors, response
 from exp_platform.api.routes import assignments, experiments
 from exp_platform.config import database
+
+MAX_BODY = 1 << 20
+
+
+class Boundary:
+    """Reject oversized writes before FastAPI can buffer the full body."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope, receive)
+        request.state.request_id = uuid4().hex
+
+        async def tagged(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-ID"] = request.state.request_id
+            await send(message)
+
+        if request.method not in {"POST", "PATCH"}:
+            await self.app(scope, receive, tagged)
+            return
+        data = bytearray()
+        try:
+            async for chunk in request.stream():
+                if len(data) + len(chunk) > MAX_BODY:
+                    await response(request, 413, "body-too-large")(scope, receive, send)
+                    return
+                data.extend(chunk)
+        except ClientDisconnect:
+            return
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            await response(request, 400, "invalid-encoding")(scope, receive, send)
+            return
+        body = bytes(data)
+        data.clear()
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, tagged)
 
 
 def create_app(
@@ -19,20 +72,7 @@ def create_app(
     app.state.cache = assignments.ConfigCache(clock)
     configure_errors(app)
 
-    @app.middleware("http")
-    async def boundary(
-        request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        request.state.request_id = uuid4().hex
-        if request.method in {"POST", "PATCH"}:
-            try:
-                (await request.body()).decode("utf-8")
-            except UnicodeDecodeError:
-                return response(request, 400, "invalid-encoding")
-        result = await call_next(request)
-        result.headers["X-Request-ID"] = request.state.request_id
-        return result
-
+    app.add_middleware(Boundary)
     app.include_router(experiments.router)
     app.include_router(assignments.router)
     return app
