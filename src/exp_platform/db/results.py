@@ -16,10 +16,10 @@ class Totals(TypedDict):
     open: int
 
 
-def aggregate(conn: Connection, key: str, now: datetime) -> Totals:
+def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]:
     rows = conn.execute(QUERY, {"key": key, "as_of": now}).all()
     first = rows[0]
-    return Totals(
+    totals = Totals(
         arms={
             r.variant_key: [r.n, int(r.buyers), int(r.total), int(r.squares)]
             for r in rows
@@ -30,3 +30,8 @@ def aggregate(conn: Connection, key: str, now: datetime) -> Totals:
         mismatches=int(first.mismatches),
         open=sum(r.pending for r in rows),
     )
+    return totals, int(first.events)
+
+
+def aggregate(conn: Connection, key: str, now: datetime) -> Totals:
+    return report_data(conn, key, now)[0]

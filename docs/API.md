@@ -238,7 +238,7 @@ Content-Type: application/json
   "version": 3,
   "as_of": "2026-01-04T00:00:00Z",
   "preliminary": true,
-  "trustworthy": false,
+  "trustworthy": true,
   "planned_sample_size": 1000,
   "exposed_units": 2,
   "eligible_units": 2,
@@ -248,6 +248,7 @@ Content-Type: application/json
   "open_windows": 0,
   "currency": "USD",
   "warnings": [
+    "few_buyers_revenue_interval",
     "sample_size_not_reached",
     "insufficient_data"
   ],
@@ -329,7 +330,7 @@ This synthetic two-user example has closed windows. The first arm is
 control. Arm sample sizes apply to each comparison against that arm.
 Money uses the currency's minor unit. Rates and lifts are fractions.
 A null arm mean means there was no usable interval. Read warnings before
-interpreting estimates. Any warning makes trustworthy false. A failed
+interpreting estimates. Only failed SRM or exclusions or mismatches above 1% fail quality. A failed
 ratio check puts sample_ratio_mismatch first. See [statistics](STATISTICS.md)
 for thresholds and limitations.
 

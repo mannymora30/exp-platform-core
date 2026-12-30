@@ -43,3 +43,16 @@ Holm controls multiple treatments within a metric, not repeated looks.
 The ratio alarm triggered in 0 of 1,000 balanced trials and all 1,000
 55/45 trials with 10,000 users and a 50/50 target. These finite trials
 do not establish zero false alarms.
+
+## Revenue warning and quality
+
+Run python scripts/revenue_check.py and then repeat with --holdout.
+For 5% buyers and lognormal sigma 1.5, the training runs at 100, 500,
+1200 and 2500 expected control buyers covered 90.05%, 93.3%, 94% and
+94.8%. Use 1000 observed buyers per arm as a caution threshold between
+500 and 1200. Three different seeds and distributions in the holdout
+covered 95.1%, 95.2% and 95%. The first still warns. This is deliberately
+conservative and cannot guarantee nominal coverage for heavier tails.
+No interval was widened. Quality fails on SRM failure, more than 1%
+excluded users or more than 1% mismatched exposure events. A clean flag
+with insufficient data means no detected failure. Check maturity separately.

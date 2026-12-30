@@ -150,3 +150,22 @@ def test_report(client: TestClient, db: Engine) -> None:
     assert "open_windows" in data["warnings"]
     assert len(data["metrics"]) == 2
     assert client.get(url, headers={"Authorization": "Bearer bad"}).status_code == 401
+
+
+def test_quality_denominator(client: TestClient, db: Engine) -> None:
+    start(client)
+    t = datetime.fromisoformat(client.get(PATH).json()["started_at"])
+    views = [
+        View(uuid4(), str(i % 2), "control", "new" if i == 0 else "control", t)
+        for i in range(100)
+    ]
+    with db.begin() as conn:
+        calculate(conn, views, [], t)
+    report = client.get(PATH + "/results").json()
+    assert report["trustworthy"] and report["preliminary"]
+    assert {"few_buyers_revenue_interval", "open_windows", "variant_mismatch"} <= set(
+        report["warnings"]
+    )
+    with db.begin() as conn:
+        calculate(conn, [View(uuid4(), "0", "control", "new", t)], [], t)
+    assert not client.get(PATH + "/results").json()["trustworthy"]

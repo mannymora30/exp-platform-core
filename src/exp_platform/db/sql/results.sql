@@ -2,7 +2,7 @@ WITH config AS (
     SELECT id, started_at, stopped_at, attribution_seconds * interval '1 second' AS span
     FROM experiments WHERE experiment_key = :key
 ), history AS (
-    SELECT x.unit_id, min(x.occurred_at) AS first_seen,
+    SELECT x.unit_id, count(*) AS event_count, min(x.occurred_at) AS first_seen,
            min(x.observed_variant) AS arm,
            count(DISTINCT x.observed_variant) AS variants_seen,
            count(*) FILTER (WHERE x.variant_mismatch) AS mismatches
@@ -15,7 +15,7 @@ WITH config AS (
     FROM history h CROSS JOIN config e
     LEFT JOIN variants v ON v.experiment_id=e.id AND v.variant_key=h.arm
 ), population AS (
-    SELECT count(*) AS exposed,
+    SELECT count(*) AS exposed, coalesce(sum(event_count),0) AS events,
            count(*) FILTER (WHERE variants_seen > 1) AS multi,
            count(*) FILTER (WHERE variants_seen = 1 AND unknown_arm) AS unknown,
            coalesce(sum(mismatches),0) AS mismatches

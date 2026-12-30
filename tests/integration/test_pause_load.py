@@ -1,4 +1,3 @@
-
 """Database-path comparison. Enable the adverse control only in a disposable DB."""
 
 import os

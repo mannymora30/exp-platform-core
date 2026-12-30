@@ -78,3 +78,14 @@ def test_holm() -> None:
     arms = {str(k): [100, k, 0, 0] for k in (35, 40, 42)}
     m = metric("conversion_rate", arms)
     assert m.comparisons[1].adjusted_p_value != m.comparisons[1].p_value
+
+
+def test_correction_and_arm_intervals() -> None:
+    rows = [Comparison("x", p_value=p) for p in (0.03, 0.031, 0.8, 0.9)]
+    holm(rows)
+    assert [x.adjusted_p_value for x in rows] == [0.12, 0.12, 1.0, 1.0]
+    ci = Sample(10, 2, 2).describe("x", True).ci
+    assert ci == pytest.approx((0.05668215145437519, 0.5098375284633583))
+    values = [1, 2, 3, 9]
+    expected = stats.t.interval(0.95, 3, loc=np.mean(values), scale=stats.sem(values))
+    assert sample(values).describe("x", False).ci == pytest.approx(expected)

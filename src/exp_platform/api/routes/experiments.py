@@ -19,7 +19,7 @@ from exp_platform.api.schemas import (
     Version,
 )
 from exp_platform.db import repositories as repo
-from exp_platform.db.results import aggregate
+from exp_platform.db.results import report_data
 from exp_platform.db.tables import layers
 from exp_platform.domain.lifecycle import Command
 from exp_platform.domain.statistics import Check, Metric, metric, srm
@@ -127,7 +127,7 @@ def results(key: Key, db: DB, actor: Admin) -> Results:
     ):
         now = conn.exec_driver_sql("SELECT transaction_timestamp()").scalar_one()
         record = repo.read(conn, key)
-        data = aggregate(conn, key, now)
+        data, events = report_data(conn, key, now)
     counts = [arm[0] for arm in data["arms"].values()]
     check = srm(counts, [v.weight_bps for v in record.config.variants])
     eligible = sum(counts)
@@ -142,6 +142,12 @@ def results(key: Key, db: DB, actor: Admin) -> Results:
         warnings.append("high_exclusion_rate")
     if data["mismatches"]:
         warnings.append("variant_mismatch")
+    if data["mismatches"] * 100 > events:
+        warnings.append("high_mismatch_rate")
+    if "revenue_per_user" in record.metrics and any(
+        arm[1] < 1000 for arm in data["arms"].values()
+    ):
+        warnings.append("few_buyers_revenue_interval")
     if data["open"]:
         warnings.append("open_windows")
     if early:
@@ -155,7 +161,11 @@ def results(key: Key, db: DB, actor: Admin) -> Results:
         record.version,
         now,
         early,
-        not warnings,
+        not {
+            "sample_ratio_mismatch",
+            "high_exclusion_rate",
+            "high_mismatch_rate",
+        }.intersection(warnings),
         record.planned_sample_size,
         data["exposed"],
         eligible,
