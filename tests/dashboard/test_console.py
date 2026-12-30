@@ -6,12 +6,16 @@ import pytest
 
 from dashboard.ui import (
     change,
+    comparison,
     create,
     dashboard,
     fmt,
     interval,
+    lift_plot,
+    points,
     progress,
     quality,
+    verdict,
 )
 
 
@@ -35,6 +39,77 @@ def test_flags() -> None:
     assert fmt(1535, False) == "15.35"
     assert interval([0.05, 0.2]) == "5.00% to 20.00%"
     assert fmt(None) == "—"
+
+
+def compared(**changes: Any) -> dict[str, Any]:
+    return {
+        "treatment": "new",
+        "status": "ok",
+        "reason": None,
+        "adjusted_p_value": 0.01,
+        "difference": 0.0457,
+        "absolute_ci": [0.0026, 0.0889],
+        "relative_lift": 0.1527,
+        "relative_ci": [0.0077, 0.3184],
+        "relative_reason": None,
+        **changes,
+    }
+
+
+WORSE = {
+    "difference": -0.04,
+    "absolute_ci": [-0.07, -0.01],
+    "relative_lift": -0.12,
+    "relative_ci": [-0.2, -0.03],
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "trusted", "finished", "label", "tone"),
+    [
+        ({}, True, True, "Improvement", "good"),
+        (WORSE, True, True, "Decline", "harm"),
+        ({"adjusted_p_value": 0.05}, True, True, "Inconclusive", "neutral"),
+        ({"absolute_ci": [-0.01, 0.1]}, True, True, "Inconclusive", "neutral"),
+        ({"relative_ci": [0.0, 0.1]}, True, True, "Inconclusive", "neutral"),
+        ({"relative_ci": None}, True, True, "Improvement", "good"),
+        ({}, True, False, "Not finished", "neutral"),
+        (WORSE, True, False, "Not finished", "neutral"),
+        ({"status": "insufficient_data"}, True, True, "Not enough data", "neutral"),
+        ({}, False, True, "Do not use", "bad"),
+        ({"status": "insufficient_data"}, False, True, "Do not use", "bad"),
+    ],
+)
+def test_color_never_claims_more_than_the_result(
+    changes: dict[str, Any], trusted: bool, finished: bool, label: str, tone: str
+) -> None:
+    words, color = verdict(compared(**changes), trusted, finished)
+    assert words.startswith(label) and color == tone
+
+
+def test_absolute_change_is_in_percentage_points() -> None:
+    assert points([0.0457], True) == "4.57 percentage points"
+    assert points([0.0026, 0.0889], True) == "0.26 to 8.89 percentage points"
+    assert points([240.0], False) == "2.40"
+    text = str(comparison(compared(), True, True, True))
+    assert "Difference 4.57 percentage points" in text
+    assert "Relative lift 15.27%" in text and "effect good" in text
+    missing = compared(status="insufficient_data", reason="too_few_units")
+    assert "too few units" in str(comparison(missing, True, True, True))
+
+
+def test_plot_shows_zero_and_the_whole_interval() -> None:
+    assert lift_plot([compared(relative_ci=None)]) is None
+    graph = lift_plot([compared(), compared(treatment="other", **WORSE)])
+    trace, layout = graph.figure["data"][0], graph.figure["layout"]
+    assert trace["y"] == ["new", "other"]
+    assert trace["x"] == pytest.approx([15.27, -12])
+    assert trace["error_x"]["array"] == pytest.approx([16.57, 9])
+    assert trace["error_x"]["arrayminus"] == pytest.approx([14.5, 8])
+    low, high = layout["xaxis"]["range"]
+    assert low < -20 and high > 31.84 and layout["xaxis"]["zeroline"]
+    only_gain = lift_plot([compared()]).figure["layout"]["xaxis"]["range"]
+    assert only_gain[0] < 0 < only_gain[1]
 
 
 def test_controls() -> None:

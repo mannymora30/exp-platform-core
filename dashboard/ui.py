@@ -78,11 +78,106 @@ def progress(data: Row, state: str) -> str:
     return "Finished" if state == "stopped" else "Target reached"
 
 
+def verdict(c: Row, trusted: bool, finished: bool) -> tuple[str, str]:
+    """Describe one comparison. Color never claims more than the words do."""
+    if not trusted:
+        return "Do not use: data quality failed", "bad"
+    if c["status"] != "ok":
+        return "Not enough data", "neutral"
+    if not finished:
+        return "Not finished: do not act on this yet", "neutral"
+    intervals = [ci for ci in (c["absolute_ci"], c["relative_ci"]) if ci]
+    if c["adjusted_p_value"] >= 0.05 or any(lo <= 0 <= hi for lo, hi in intervals):
+        return "Inconclusive", "neutral"
+    return ("Improvement", "good") if c["difference"] > 0 else ("Decline", "harm")
+
+
+def points(values: list[float], rate: bool) -> str:
+    """Absolute change. A rate moves in percentage points, not percent."""
+    if rate:
+        return " to ".join(f"{x * 100:.2f}" for x in values) + " percentage points"
+    return " to ".join(fmt(x, False) for x in values)
+
+
+def lift_plot(rows: list[Row]) -> Any:
+    """Draw each relative lift with its interval against a line at zero."""
+    shown = [c for c in rows if c["relative_ci"]]
+    if not shown:
+        return None
+    lifts = [c["relative_lift"] * 100 for c in shown]
+    bounds = [[x * 100 for x in c["relative_ci"]] for c in shown]
+    figure = {
+        "data": [
+            {
+                "type": "scatter",
+                "mode": "markers",
+                "x": lifts,
+                "y": [c["treatment"] for c in shown],
+                "marker": {"size": 11, "color": "#17354d"},
+                "error_x": {
+                    "type": "data",
+                    "symmetric": False,
+                    "array": [b[1] - x for x, b in zip(lifts, bounds, strict=True)],
+                    "arrayminus": [
+                        x - b[0] for x, b in zip(lifts, bounds, strict=True)
+                    ],
+                    "color": "#17354d",
+                    "thickness": 2,
+                    "width": 7,
+                },
+            }
+        ],
+        "layout": {
+            "height": 90 + 34 * len(shown),
+            "margin": {"l": 70, "r": 16, "t": 8, "b": 42},
+            "paper_bgcolor": "rgba(0,0,0,0)",
+            "plot_bgcolor": "rgba(0,0,0,0)",
+            "font": {"color": "#172e44", "size": 12},
+            "xaxis": {
+                "title": {"text": "Relative lift, 95% interval"},
+                "ticksuffix": "%",
+                "range": [
+                    min(0, *(b[0] for b in bounds)) - 3,
+                    max(0, *(b[1] for b in bounds)) + 3,
+                ],
+                "zeroline": True,
+                "zerolinecolor": "#9c351f",
+                "zerolinewidth": 2,
+                "gridcolor": "#e6eaef",
+            },
+            "yaxis": {"type": "category", "automargin": True},
+        },
+    }
+    return dcc.Graph(figure=figure, config={"staticPlot": True}, className="plot")
+
+
+def comparison(c: Row, rate: bool, trusted: bool, finished: bool) -> Any:
+    label, tone = verdict(c, trusted, finished)
+    body: list[Any] = [html.Strong(f"{c['treatment']} vs control · {label}")]
+    if c["status"] == "ok":
+        body += [
+            html.P(
+                f"Relative lift {fmt(c['relative_lift'])}"
+                f" · 95% CI {interval(c['relative_ci'])}"
+            ),
+            html.Small(
+                f"Difference {points([c['difference']], rate)}"
+                f" · 95% CI {points(c['absolute_ci'], rate)}"
+            ),
+            html.P(f"Holm-adjusted p {c['adjusted_p_value']:.4g}"),
+        ]
+    reason = c["reason"] or c["relative_reason"]
+    if reason:
+        body.append(html.Small(reason.replace("_", " ")))
+    return html.Div(body, className="effect " + tone)
+
+
 def render(d: Row, state: str, traffic: int) -> Any:
     label, color = quality(d)
     check = d["srm"]
     p = check["p_value"]
     ratio = "Pending" if p is None else f"{check['status'].upper()} · p = {p:.3g}"
+    finished = progress(d, state) == "Finished"
     cards = []
     for m in d["metrics"]:
         rate = m["key"] == "conversion_rate"
@@ -124,42 +219,9 @@ def render(d: Row, state: str, traffic: int) -> Any:
                             ),
                         ]
                     ),
+                    lift_plot(m["comparisons"]),
                     *[
-                        html.Div(
-                            [
-                                html.Strong(
-                                    ("Untrustworthy · " if color == "bad" else "")
-                                    + c["treatment"]
-                                    + " vs control"
-                                ),
-                                html.P(
-                                    "Relative lift   "
-                                    + fmt(c["relative_lift"])
-                                    + "   ·   95% CI   "
-                                    + interval(c["relative_ci"])
-                                ),
-                                html.Small(
-                                    "Difference   "
-                                    + fmt(c["difference"], rate)
-                                    + "   ·   95% CI   "
-                                    + interval(c["absolute_ci"], rate)
-                                ),
-                                html.P(
-                                    "Holm p   "
-                                    + (
-                                        f"{c['adjusted_p_value']:.4g}"
-                                        if c["adjusted_p_value"] is not None
-                                        else "—"
-                                    )
-                                ),
-                                html.Small(
-                                    (c["reason"] or c["relative_reason"] or "").replace(
-                                        "_", " "
-                                    )
-                                ),
-                            ],
-                            className="effect " + color,
-                        )
+                        comparison(c, rate, color != "bad", finished)
                         for c in m["comparisons"]
                     ],
                 ]
@@ -197,7 +259,7 @@ def render(d: Row, state: str, traffic: int) -> Any:
                 className="grid",
             ),
             html.P(
-                "   •   ".join(
+                " · ".join(
                     "Few buyers — revenue intervals may be too narrow"
                     if w == "few_buyers_revenue_interval"
                     else w.replace("_", " ")
@@ -206,7 +268,7 @@ def render(d: Row, state: str, traffic: int) -> Any:
                 className="note",
             ),
             html.Div(cards, className="metrics"),
-            html.P(f"Snapshot {d['as_of']}   ·   Version {d['version']} · Major units"),
+            html.P(f"Snapshot {d['as_of'][:19]} UTC · Version {d['version']}"),
         ]
     )
 
