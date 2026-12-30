@@ -1,18 +1,19 @@
 # Repository plan
 
 The paths below are the target layout, not a claim that later phases exist.
-Phase 0 contains only the brief and the four blueprint files under docs/.
+Phase 0 contained the brief and four blueprint files. The initial migration now owns the DDL.
 
 ```text
 exp-platform-core/
 ├── AGENTS.md
 ├── docs/
 │   ├── FILE_TREE.md
-│   ├── schema.sql
 │   ├── API.md
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   └── PHASE2.md
 ├── .gitignore
 ├── pyproject.toml
+├── uv.lock
 ├── .github/workflows/ci.yml
 ├── src/exp_platform/
 │   ├── __init__.py
@@ -22,13 +23,17 @@ exp-platform-core/
 │   │   ├── lifecycle.py
 │   │   └── statistics.py
 │   ├── db/
+│   │   ├── __init__.py
+│   │   ├── keys.py
 │   │   ├── tables.py
 │   │   ├── repositories.py
 │   │   └── sql/
 │   │       ├── population.sql
 │   │       └── metric_totals.sql
 │   ├── api/
+│   │   ├── __init__.py
 │   │   ├── routes/
+│   │   │   ├── __init__.py
 │   │   │   ├── experiments.py
 │   │   │   ├── assignments.py
 │   │   │   ├── ingestion.py
@@ -50,8 +55,14 @@ exp-platform-core/
 ├── tests/
 │   ├── unit/
 │   │   ├── test_assignment.py
+│   │   ├── test_assignment_distribution.py
+│   │   ├── test_assignment_properties.py
 │   │   └── test_lifecycle.py
 │   ├── integration/
+│   │   ├── conftest.py
+│   │   ├── test_concurrency.py
+│   │   ├── test_migrations.py
+│   │   ├── test_http.py
 │   │   ├── test_experiments.py
 │   │   ├── test_ingestion.py
 │   │   ├── test_metric_sql.py

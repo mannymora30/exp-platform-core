@@ -1,5 +1,6 @@
 # HTTP contract · review draft
 
+Phase 2 implements sections 1–3. Sections 4–6 describe future work.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
 bearer API key; no key appears in examples. Admin manages layers and
@@ -296,7 +297,8 @@ Content-Type: application/problem+json
  "detail":"Read the current version before retrying.","request_id":"req-01","current_version":3}
 ```
 
-All request-level errors follow RFC 9457. Return 401 for absent or invalid
+All request-level errors follow RFC 9457. Malformed JSON or invalid UTF-8
+returns 400. Valid JSON that fails field validation returns 422. Return 401 for absent or invalid
 keys, 403 for a wrong scope, 404 for unknown resources, 409 for version,
 overlap or transition conflicts, 422 for invalid requests, 429 with
 Retry-After for rate limits and 503 for unavailable storage. No exception

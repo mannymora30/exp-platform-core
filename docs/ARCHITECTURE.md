@@ -4,7 +4,7 @@
 variant, and have a delayed purchase counted once without losing everyone
 who bought nothing?
 
-This is a portfolio design, not a deployed service. The [schema](schema.sql),
+This is a portfolio design, not a deployed service. The [migration](../migrations/versions/0001_initial.py),
 [HTTP examples](API.md) and [file plan](FILE_TREE.md) are the review surface.
 
 ## 1. One service, one database
@@ -16,6 +16,15 @@ durability. The dashboard needs identical numbers to API clients.
 manages PostgreSQL transactions; Alembic owns changes to the schema. Domain
 functions have no database or web imports. Plain SQL computes sufficient
 statistics; Python and SciPy perform inference. Dash calls HTTP only.
+
+**Execution model.** Plain def endpoints use synchronous SQLAlchemy Core
+and psycopg 3. FastAPI runs blocking database work in worker threads, not
+on the event loop. Async could reduce thread use during long waits, but
+would require async drivers and explicit transaction boundaries across awaits.
+Synchronous calls keep lock ownership and rollback easy to follow. Measure
+thread saturation, connection-pool waits and tail latency before changing it.
+The migration is the only DDL source; Core table handles describe queries,
+not deployment. Downgrade leaves the shared btree_gist extension installed.
 
 **Alternative and cost.** Splitting services now would add failure boundaries
 without a measured bottleneck. One database makes transactions easy to reason
@@ -67,13 +76,22 @@ each use a conditional update on the expected version. A stale update
 changes no rows and returns 409. The transaction locks the experiment before
 editing child rows and writes one full configuration snapshot with actor,
 action and version. A deferred foreign key requires an audit row for the
-current version. The repository must also write snapshots for child-only
-edits by advancing the parent version. The database does not authenticate
+current version. The repository advances the parent version on child-only
+edits and replaces the submitted arrays in the same transaction. A single
+read statement aggregates ordered variants and metrics so a concurrent edit
+cannot mix parent and child versions. The same representation feeds the
+response and audit. The database does not authenticate
 the contents of the snapshot.
 
 Running and paused experiments occupy their range. PostgreSQL's btree_gist
 exclusion constraint detects overlapping reservations even when starts race.
-Map exclusion violations to 409. Stopped experiments release their ranges
+Map exclusion violations to 409 using SQLSTATE 23P01 and the constraint
+name. A real concurrent-start test exposed a GiST deadlock: two transactions
+could wait on each other before either reported overlap. Take a PostgreSQL
+FOR NO KEY UPDATE lock on the layer before starting a new reservation.
+This serializes starts within one layer, including disjoint ranges, but
+does not serialize unrelated layers. The constraint remains authoritative.
+Resume keeps an existing reservation. Stopped experiments release their ranges
 and cannot restart. Configuration is frozen after first start; only state
 and increasing traffic can change. The first variant is control. Ordered
 positive integer weights must total 10,000. Drafts must be complete at
@@ -209,16 +227,20 @@ process and diagnose errors without putting identifiers in telemetry.
 **Choice.** Cache assignment configurations per process for five seconds
 using a monotonic clock. Read the authoritative configuration for writes.
 A pause can take up to five seconds to apply everywhere. Invalidate local
-entries after commit. A stopped range can be reused immediately. The
+entries after commit. The TTL starts before the read; an in-flight read can
+race invalidation but cannot extend the stale window. Authentication never
+uses this cache. A stopped range can be reused immediately. The
 database prevents simultaneous active reservations, not stale assignments
 served by another process or held by a client. A five-second drain would
 not bound client retention. Document this limitation and encourage clients
 to reassign rather than caching decisions indefinitely.
 
 Phase 2 includes an offline scripts/bootstrap_admin.py command. Under an
-exclusive bootstrap lock, refuse if an admin key already exists, generate
+exclusive bootstrap lock (SHARE ROW EXCLUSIVE on api_keys), refuse if an
+admin key already exists, even a revoked one. Generate
 one high-entropy key, commit only its digest, then print the key once to
-a trusted terminal. No endpoint, logs or plaintext recovery. If delivery
+a trusted terminal. No endpoint, logs or plaintext recovery. The script
+writes to stdout; the operator must keep it off shared consoles and CI. If delivery
 fails after commit, use a separate privileged revocation and rotation
 procedure rather than issuing a second first key.
 
