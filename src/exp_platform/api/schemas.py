@@ -22,8 +22,22 @@ def text(value: str, maximum: int) -> str:
     return value
 
 
-Key = Annotated[str, AfterValidator(slug)]
-Salt = Annotated[str, AfterValidator(lambda s: text(s, 128))]
+Key = Annotated[
+    str,
+    Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_-]{0,63}$"),
+    AfterValidator(slug),
+]
+Salt = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=128,
+        pattern=r"^[^\x00]+$",
+        description="1–128 UTF-8 bytes, no NUL",
+        json_schema_extra={"x-max-utf8-bytes": 128},
+    ),
+    AfterValidator(lambda s: text(s, 128)),
+]
 Unit = Annotated[str, AfterValidator(lambda s: text(s, 256))]
 Bps = Annotated[int, Field(ge=0, le=10000)]
 Positive = Annotated[int, Field(gt=0, le=2**63 - 1)]

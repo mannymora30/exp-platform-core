@@ -1,0 +1,214 @@
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+from test_experiments import BASE, draft, seed
+
+from exp_platform.api.routes.events import statement
+
+EXP = "/v1/exposures:batch"
+BUY = "/v1/conversions:batch"
+PATH = BASE + "/ranking-v1"
+
+
+def start(client: TestClient) -> None:
+    seed(client)
+    assert (
+        client.patch(PATH, json={"version": 1, "attribution_seconds": 60}).status_code
+        == 200
+    )
+    assert client.post(PATH + "/start", json={"version": 2}).status_code == 200
+
+
+def item(**kwargs: Any) -> dict[str, Any]:
+    return {
+        "experiment": "ranking-v1",
+        "unit_id": "visitor-11",
+        "event_id": str(uuid4()),
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "variant": "new",
+        **kwargs,
+    }
+
+
+def buy(**kwargs: Any) -> dict[str, Any]:
+    row = item(amount_minor=0, currency="USD")
+    del row["variant"]
+    return {**row, **kwargs}
+
+
+def test_mixed(client: TestClient, ingest: dict[str, str], db: Engine) -> None:
+    start(client)
+    assert client.post(BASE, json=draft("other")).status_code == 201
+    assert client.post(PATH + "/pause", json={"version": 3}).status_code == 200
+    good = item()
+    rows = [
+        {**good, "unit_id": "a\0"},
+        good,
+        {**good, "variant": "other"},
+        item(variant="unknown"),
+        item(unit_id="visitor-17"),
+        item(unit_id="\ud800"),
+        item(experiment="other"),
+        item(experiment="absent"),
+        item(occurred_at="bad"),
+        item(event_id="not-uuid"),
+        None,
+        {},
+        item(unit_id="ü" * 129),
+    ]
+    assert client.post(EXP, json={"items": [good]}).status_code == 403
+    for invalid in ([], [good] * 501):
+        assert (
+            client.post(EXP, json={"items": invalid}, headers=ingest).status_code == 422
+        )
+    response = client.post(
+        EXP,
+        headers={**ingest, "Content-Type": "application/json"},
+        content=json.dumps({"items": rows}),
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert [
+        data[k] for k in ("accepted", "duplicate", "rejected", "variant_mismatches")
+    ] == [3, 1, 9, 2]
+    assert [e["index"] for e in data["errors"]] == [0, 5, 6, 7, 8, 9, 10, 11, 12]
+    assert [e["reason"] for e in data["errors"]][:4] == [
+        "invalid_text",
+        "invalid_text",
+        "draft",
+        "unknown_experiment",
+    ]
+    with db.connect() as conn:
+        assert (
+            conn.exec_driver_sql(
+                "SELECT observed_variant FROM exposures WHERE event_id=%s",
+                (good["event_id"],),
+            ).scalar_one()
+            == "new"
+        )
+    again = client.post(EXP, json={"items": rows[1:5]}, headers=ingest).json()
+    assert again == dict(
+        accepted=0, duplicate=4, rejected=0, variant_mismatches=0, errors=[]
+    )
+    purchases = [buy(amount_minor=x) for x in (-1, 2**63, True, 2.5, 2**63 - 1)]
+    purchases.extend([buy(currency="EUR"), buy(event_id=good["event_id"])])
+    result = client.post(BUY, json={"items": purchases}, headers=ingest).json()
+    assert result == dict(
+        accepted=2,
+        duplicate=0,
+        rejected=5,
+        errors=[
+            {"index": i, "reason": "invalid_amount" if i < 4 else "wrong_currency"}
+            for i in (0, 1, 2, 3, 5)
+        ],
+    )
+
+
+def test_edges(client: TestClient, ingest: dict[str, str], db: Engine) -> None:
+    start(client)
+    # Build timestamps inside the real statement to exercise the exact server clock.
+    for kind in ("exposures", "conversions"):
+        query = statement(kind).replace(
+            "CAST(:payload AS jsonb)",
+            """(
+          SELECT jsonb_agg(jsonb_build_object('idx',i,'event_id',gen_random_uuid(),
+              'experiment','ranking-v1','unit_id','u','variant','new',
+              'currency','USD','amount_minor',1,'occurred_at',
+              statement_timestamp()+interval '5 minutes'+i*interval '1 microsecond'))
+          FROM generate_series(-1,1) i)""",
+        )
+        with db.begin() as conn:
+            result = conn.execute(text(query)).one()
+            assert result.accepted == 2
+            assert result.errors == [{"index": 1, "reason": "future_timestamp"}]
+    assert client.post(PATH + "/stop", json={"version": 3}).status_code == 200
+    config = client.get(PATH).json()
+    begin = datetime.fromisoformat(config["started_at"]) - timedelta(minutes=5)
+    stop = datetime.fromisoformat(config["stopped_at"])
+    for endpoint, edge, reason, bad in [
+        (EXP, begin, "before_start", 0),
+        (EXP, stop, "after_cutoff", 2),
+        (BUY, stop + timedelta(seconds=60), "after_cutoff", 2),
+    ]:
+        events = [
+            (item if endpoint == EXP else buy)(
+                occurred_at=(edge + timedelta(microseconds=i)).isoformat()
+            )
+            for i in (-1, 0, 1)
+        ]
+        data = client.post(endpoint, json={"items": events}, headers=ingest).json()
+        assert data["accepted"] == 2
+        assert data["errors"] == [{"index": bad, "reason": reason}]
+
+
+def test_contract_limits(client: TestClient) -> None:
+    fields = client.get("/openapi.json").json()["components"]["schemas"]["Layer"][
+        "properties"
+    ]
+    assert fields["key"]["pattern"] == "^[a-z][a-z0-9_-]{0,63}$"
+    assert fields["key"]["maxLength"] == 64
+    assert fields["salt"]["x-max-utf8-bytes"] == 128
+    assert fields["salt"]["minLength"] == 1 and fields["salt"]["pattern"]
+    assert (
+        client.post("/v1/layers", json={"key": "k" * 64, "salt": "ü" * 64}).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            "/v1/layers", json={"key": "other", "salt": "ü" * 64 + "a"}
+        ).status_code
+        == 422
+    )
+
+
+@pytest.mark.parametrize("failures", [1, 2, 3])
+def test_event_deadlock(
+    client: TestClient,
+    ingest: dict[str, str],
+    db: Engine,
+    failures: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    start(client)
+    with db.begin() as conn:
+        conn.exec_driver_sql("CREATE SEQUENCE tries")
+        conn.exec_driver_sql(f"""CREATE FUNCTION fail_event() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+        IF nextval('tries') <= {failures} THEN
+          RAISE EXCEPTION 'synthetic' USING ERRCODE='40P01';
+        END IF;
+        RETURN NEW;
+        END $$""")
+        conn.exec_driver_sql(
+            "CREATE TRIGGER fail_event AFTER INSERT ON exposures "
+            "FOR EACH STATEMENT EXECUTE FUNCTION fail_event()"
+        )
+    try:
+        result = client.post(EXP, json={"items": [item(), item()]}, headers=ingest)
+        with db.connect() as conn:
+            assert conn.exec_driver_sql(
+                "SELECT last_value FROM tries"
+            ).scalar_one() == min(failures + 1, 3)
+            assert conn.exec_driver_sql(
+                "SELECT count(*) FROM exposures"
+            ).scalar_one() == (0 if failures == 3 else 2)
+        if failures == 3:
+            assert result.status_code == 503
+            assert not {"accepted", "duplicate", "rejected"}.intersection(result.json())
+            assert (
+                "40P01" in caplog.text and result.headers["x-request-id"] in caplog.text
+            )
+            assert "visitor-11" not in caplog.text
+        else:
+            assert result.json()["accepted"] == 2
+    finally:
+        with db.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER fail_event ON exposures")
+            conn.exec_driver_sql("DROP FUNCTION fail_event()")
+            conn.exec_driver_sql("DROP SEQUENCE tries")

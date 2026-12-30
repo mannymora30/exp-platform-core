@@ -9,7 +9,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from exp_platform.api.errors import configure_errors, response
-from exp_platform.api.routes import assignments, experiments
+from exp_platform.api.routes import assignments, events, experiments
 from exp_platform.config import database
 
 MAX_BODY = 1 << 20
@@ -75,4 +75,5 @@ def create_app(
     app.add_middleware(Boundary)
     app.include_router(experiments.router)
     app.include_router(assignments.router)
+    app.include_router(events.router)
     return app

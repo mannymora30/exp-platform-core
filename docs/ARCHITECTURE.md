@@ -151,9 +151,13 @@ Reject exposures earlier than started_at minus five minutes. During pauses
 accept events. After stop, accept exposures through stopped_at and conversions
 through stopped_at plus attribution_seconds, inclusive. A stopped report can
 still change. The individual first-exposure window still controls attribution.
-Use the authoritative experiment row and stabilize it against concurrent
-lifecycle changes, locking multiple parents in ascending ID order. These
-cross-table eligibility checks belong to Phase 3, not the standalone DDL.
+Read experiment configuration without an explicit row lock. An overlapping
+stream of FOR SHARE readers can keep a pause waiting even when each batch
+is short. Foreign keys still enforce referential integrity. At READ COMMITTED,
+the insert checks lifecycle cutoffs against its statement snapshot. A racing
+stop may commit later, so reporting checks cutoffs again. A concurrent ramp
+can change eligibility between configuration read and insertion. Expected
+variant records the mapping at that read, without claiming historical traffic.
 
 **Alternative and cost.** A background task or memory queue could lose an
 acknowledged event on restart. Commit before responding. A database round

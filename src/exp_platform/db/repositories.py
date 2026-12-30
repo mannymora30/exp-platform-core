@@ -268,3 +268,8 @@ def _change(
     if isinstance(modification, dict):
         _children(conn, id_, modification)
     return _record_change(conn, id_, key, actor, action)
+
+
+def configurations(conn: Connection, keys: set[str]) -> dict[str, Experiment]:
+    rows = conn.execute(_read.where(experiments.c.experiment_key.in_(keys))).mappings()
+    return {row.experiment_key: _record(row).config for row in rows}

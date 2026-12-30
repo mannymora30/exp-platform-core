@@ -82,8 +82,6 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
             unavailable = exc.connection_invalidated or isinstance(
                 exc.orig, OperationalError
             )
-    if unavailable:
-        return response(request, 503, "storage-unavailable")
     logging.getLogger(__name__).error(
         json.dumps(
             {
@@ -93,6 +91,8 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
             }
         )
     )
+    if unavailable:
+        return response(request, 503, "storage-unavailable")
     return response(request, 500, "internal-error")
 
 
