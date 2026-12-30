@@ -5,7 +5,8 @@ from fastapi import APIRouter, Request
 from sqlalchemy import Engine
 
 from exp_platform.api.dependencies import DB, Ingest
-from exp_platform.api.schemas import Assignment
+from exp_platform.api.errors import problems
+from exp_platform.api.schemas import Assignment, AssignmentResult, Decisions
 from exp_platform.db.repositories import Record, read
 from exp_platform.domain.assignment import assign
 
@@ -38,21 +39,19 @@ class ConfigCache:
             self._entries.pop(key, None)
 
 
-@router.post("/assignments")
-def assignments(
-    body: Assignment, request: Request, db: DB, actor: Ingest
-) -> dict[str, object]:
+@router.post("/assignments", responses=problems(400, 401, 403, 404, 413, 422, 500, 503))
+def assignments(body: Assignment, request: Request, db: DB, actor: Ingest) -> Decisions:
     cache: ConfigCache = request.app.state.cache
     result = []
     for key in body.experiments:
         record = cache.get(db, key)
         decision = assign(record.config, body.unit_id)
         result.append(
-            {
-                "experiment": key,
-                "version": record.version,
-                "reason": decision.reason,
-                "variant": decision.variant,
-            }
+            AssignmentResult(
+                experiment=key,
+                version=record.version,
+                reason=decision.reason,
+                variant=decision.variant,
+            )
         )
-    return {"assignments": result}
+    return Decisions(assignments=result)

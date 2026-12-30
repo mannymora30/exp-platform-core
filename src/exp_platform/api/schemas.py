@@ -126,3 +126,38 @@ class Assignment(Input):
     experiments: Annotated[
         list[Key], Field(min_length=1, max_length=50), AfterValidator(distinct)
     ]
+
+
+class Summary(Input):
+    key: Key
+    state: Literal["draft", "running", "paused", "stopped"]
+    version: Positive
+
+
+class Snapshot(Draft, Summary):
+    started_at: str | None
+    stopped_at: str | None
+
+
+class Page(Input):
+    items: list[Summary]
+    next_cursor: str | None
+
+
+class AssignmentResult(Input):
+    experiment: Key
+    version: Positive
+    reason: Literal["assigned", "not_running", "not_in_layer_range", "not_in_traffic"]
+    variant: Key | None
+
+
+class Decisions(Input):
+    assignments: list[AssignmentResult]
+
+
+class ProblemDetails(Input):
+    type: str
+    status: int
+    title: str
+    request_id: str
+    current_version: Positive | None = None

@@ -1,6 +1,7 @@
 # HTTP contract · review draft
 
 Phase 2 implements sections 1–3. Sections 4–6 describe future work.
+The live schema is at /openapi.json and the interactive reference at /docs.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
 bearer API key; no key appears in examples. Admin manages layers and
@@ -45,7 +46,7 @@ Content-Type: application/json
 {"key":"ranking-v1","state":"draft","version":1}
 ```
 
-The first arm is the control. Array order defines the cumulative weights.
+Supply 2–20 variants. The first arm is the control. Array order defines the cumulative weights.
 Identifiers are lowercase ASCII slugs, up to 64 characters, starting with a
 letter. Salts are nonsecret, immutable after first start, and unique within
 their namespace. One metric or both may be selected.
@@ -293,11 +294,12 @@ experiment_requests_total{route="assignments",status="2xx"} 1
 HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
 
-{"type":"urn:exp-platform:version-conflict","title":"Version conflict","status":409,
- "detail":"Read the current version before retrying.","request_id":"req-01","current_version":3}
+{"type":"urn:exp-platform:version-conflict","title":"Conflict","status":409,
+ "request_id":"req-01","current_version":3}
 ```
 
-All request-level errors follow RFC 9457. Malformed JSON or invalid UTF-8
+All request-level errors follow RFC 9457. Bodies over 1 MiB return 413.
+Unexpected database errors return 500 with a request ID, not SQL details. Malformed JSON or invalid UTF-8
 returns 400. Valid JSON that fails field validation returns 422. Return 401 for absent or invalid
 keys, 403 for a wrong scope, 404 for unknown resources, 409 for version,
 overlap or transition conflicts, 422 for invalid requests, 429 with

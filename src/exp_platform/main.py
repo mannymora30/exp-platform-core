@@ -67,7 +67,7 @@ class Boundary:
 def create_app(
     engine: Engine | None = None, clock: Callable[[], float] = monotonic
 ) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Experiment platform", redoc_url=None)
     app.state.engine = engine if engine is not None else database()
     app.state.cache = assignments.ConfigCache(clock)
     configure_errors(app)

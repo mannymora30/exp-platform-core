@@ -11,6 +11,22 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
+from exp_platform.api.schemas import ProblemDetails
+
+
+def problems(*statuses: int) -> dict[int | str, dict[str, object]]:
+    return {
+        code: {
+            "description": HTTPStatus(code).phrase,
+            "content": {
+                "application/problem+json": {
+                    "schema": ProblemDetails.model_json_schema()
+                }
+            },
+        }
+        for code in statuses
+    }
+
 
 class Problem(Exception):
     def __init__(self, status: int, code: str) -> None:

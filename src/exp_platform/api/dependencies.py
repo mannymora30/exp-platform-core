@@ -2,7 +2,8 @@ from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Engine
 
 from exp_platform.api.errors import Problem
@@ -17,10 +18,17 @@ def engine(request: Request) -> Engine:
 DB = Annotated[Engine, Depends(engine)]
 
 
-def require(scope: Scope) -> Callable[[Request, Engine], UUID]:
-    def check(request: Request, db: DB) -> UUID:
+bearer = HTTPBearer(auto_error=False)
+
+
+def require(scope: Scope) -> Callable[..., UUID]:
+    def check(
+        request: Request,
+        db: DB,
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    ) -> UUID:
         headers = request.headers.getlist("authorization")
-        if len(headers) != 1:
+        if credentials is None or len(headers) != 1:
             raise Problem(401, "unauthorized")
         scheme, _, token = headers[0].partition(" ")
         if scheme.lower() != "bearer" or not token or not token.isascii():
