@@ -1,45 +1,36 @@
-WITH config AS (
-    SELECT id, started_at, stopped_at, attribution_seconds * interval '1 second' AS span
-    FROM experiments WHERE experiment_key = :key
-), history AS (
-    SELECT x.unit_id, count(*) AS event_count, min(x.occurred_at) AS first_seen,
+-- One row per (multi, arm). Both indexes start with (experiment_id, unit_id), so
+-- the two tables are read in unit order and merged without sorting raw events.
+WITH history AS (
+    SELECT x.unit_id, count(*) AS events, min(x.occurred_at) AS first_seen,
            min(x.observed_variant) AS arm,
-           count(DISTINCT x.observed_variant) AS variants_seen,
+           min(x.observed_variant) <> max(x.observed_variant) AS multi,
            count(*) FILTER (WHERE x.variant_mismatch) AS mismatches
-    FROM exposures x JOIN config e ON e.id = x.experiment_id
-    WHERE x.occurred_at >= e.started_at - interval '5 minutes'
-      AND (e.stopped_at IS NULL OR x.occurred_at <= e.stopped_at)
+    FROM exposures x
+    WHERE x.experiment_id = :id
+      AND x.occurred_at >= CAST(:started_at AS timestamptz) - interval '5 minutes'
+      AND x.occurred_at <= coalesce(CAST(:stopped_at AS timestamptz), 'infinity')
     GROUP BY x.unit_id
-), classified AS (
-    SELECT h.*, v.variant_key IS NULL AS unknown_arm
-    FROM history h CROSS JOIN config e
-    LEFT JOIN variants v ON v.experiment_id=e.id AND v.variant_key=h.arm
-), population AS (
-    SELECT count(*) AS exposed, coalesce(sum(event_count),0) AS events,
-           count(*) FILTER (WHERE variants_seen > 1) AS multi,
-           count(*) FILTER (WHERE variants_seen = 1 AND unknown_arm) AS unknown,
-           coalesce(sum(mismatches),0) AS mismatches
-    FROM classified
-), per_user AS (
-    SELECT h.arm, h.unit_id, h.first_seen + e.span >= :as_of AS pending,
-           (count(c.event_id) > 0)::integer AS converted,
-           coalesce(sum(c.amount_minor::numeric),0) AS revenue
-    FROM classified h CROSS JOIN config e
-    LEFT JOIN conversions c ON c.experiment_id = e.id AND c.unit_id = h.unit_id
+), units AS (
+    -- history has one row per unit, so min() only carries its values through.
+    SELECT h.unit_id, min(h.arm) AS arm, bool_or(h.multi) AS multi,
+           min(h.events) AS events, min(h.mismatches) AS mismatches,
+           min(h.first_seen) AS first_seen,
+           count(c.amount_minor) AS purchases, sum(c.amount_minor) AS revenue
+    FROM history h
+    -- LEFT JOIN keeps units that bought nothing. They count as zeros.
+    LEFT JOIN conversions c ON c.unit_id = h.unit_id
+      AND c.experiment_id = :id
       AND c.occurred_at >= h.first_seen
-      AND c.occurred_at <= h.first_seen + e.span
-      AND (e.stopped_at IS NULL OR c.occurred_at <= e.stopped_at + e.span)
-    WHERE h.variants_seen = 1 AND NOT h.unknown_arm
-    GROUP BY h.arm, h.unit_id, h.first_seen, e.span
-), totals AS (
-    SELECT arm, count(*) AS n, sum(converted) AS buyers,
-           sum(revenue) AS total, sum(revenue * revenue) AS squares,
-           count(*) FILTER (WHERE pending) AS pending
-    FROM per_user GROUP BY arm
+      AND c.occurred_at <= h.first_seen + CAST(:span AS interval)
+      AND c.occurred_at <= coalesce(CAST(:stopped_at AS timestamptz), 'infinity')
+                           + CAST(:span AS interval)
+    GROUP BY h.unit_id
 )
-SELECT v.variant_key, p.*, coalesce(t.n,0) AS n, coalesce(t.buyers,0) AS buyers,
-       coalesce(t.total,0) AS total, coalesce(t.squares,0) AS squares,
-       coalesce(t.pending,0) AS pending
-FROM config e JOIN variants v ON v.experiment_id=e.id
-CROSS JOIN population p LEFT JOIN totals t ON t.arm=v.variant_key
-ORDER BY v.position
+SELECT multi, arm, count(*) AS n, sum(events) AS events, sum(mismatches) AS mismatches,
+       count(*) FILTER (WHERE purchases > 0) AS buyers,
+       coalesce(sum(revenue), 0) AS total,
+       coalesce(sum(revenue * revenue), 0) AS squares,
+       count(*) FILTER (
+           WHERE first_seen + CAST(:span AS interval) >= CAST(:as_of AS timestamptz)
+       ) AS pending
+FROM units GROUP BY multi, arm

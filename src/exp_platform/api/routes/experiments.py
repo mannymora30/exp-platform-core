@@ -1,10 +1,12 @@
 from base64 import b64decode, urlsafe_b64encode
 from binascii import Error
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
+from psycopg.errors import QueryCanceled
+from sqlalchemy.exc import DBAPIError
 
 from exp_platform.api.dependencies import DB, Admin
 from exp_platform.api.errors import Problem, problems
@@ -120,14 +122,22 @@ class Results:
 
 
 @router.get("/experiments/{key}/results", responses=problems(404))
-def results(key: Key, db: DB, actor: Admin) -> Results:
-    with (
-        db.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
-        conn.begin(),
-    ):
-        now = conn.exec_driver_sql("SELECT transaction_timestamp()").scalar_one()
-        record = repo.read(conn, key)
-        data, events = report_data(conn, key, now)
+def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
+    try:
+        with (
+            db.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
+            conn.begin(),
+        ):
+            now = conn.exec_driver_sql("SELECT transaction_timestamp()").scalar_one()
+            record = repo.read(conn, key)
+            data, events = report_data(conn, key, now)
+    except DBAPIError as exc:
+        # The database is healthy. This report exceeds its time budget, and
+        # "storage-unavailable" would invite clients to retry in a loop.
+        if isinstance(exc.orig, QueryCanceled):
+            request.state.sqlstate = exc.orig.sqlstate
+            raise Problem(503, "report-timeout") from exc
+        raise
     counts = [arm[0] for arm in data["arms"].values()]
     check = srm(counts, [v.weight_bps for v in record.config.variants])
     eligible = sum(counts)
@@ -159,7 +169,7 @@ def results(key: Key, db: DB, actor: Admin) -> Results:
     return Results(
         key,
         record.version,
-        now,
+        now.astimezone(UTC),
         early,
         not {
             "sample_ratio_mismatch",
