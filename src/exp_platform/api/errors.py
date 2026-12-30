@@ -48,6 +48,8 @@ def response(
     if version is not None:
         body["current_version"] = version
     headers = {"X-Request-ID": request_id}
+    if status == 429:
+        headers["Retry-After"] = "1"
     if status == 401:
         headers["WWW-Authenticate"] = "Bearer"
     return JSONResponse(
@@ -60,6 +62,7 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
     unavailable = isinstance(exc, PoolTimeout)
     if isinstance(exc, DBAPIError) and isinstance(exc.orig, Error):
         state, name = exc.orig.sqlstate, exc.orig.diag.constraint_name
+        request.state.sqlstate = state
         if (state, name) == ("23P01", "no_active_layer_overlap"):
             return response(request, 409, "layer-overlap")
         if state == "23505" and name in {
@@ -77,6 +80,8 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
                 "57P02",
                 "57P03",
                 "40P01",
+                "55P03",
+                "57014",
             }
         else:
             unavailable = exc.connection_invalidated or isinstance(

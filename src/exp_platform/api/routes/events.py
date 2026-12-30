@@ -19,6 +19,7 @@ from exp_platform.api.errors import problems
 from exp_platform.api.schemas import Currency, Input, Key, Unit
 from exp_platform.db.repositories import configurations
 from exp_platform.domain.assignment import assign
+from exp_platform.operations import events, retries
 
 router = APIRouter(prefix="/v1", responses=problems(400, 401, 403, 413, 422, 500, 503))
 Kind = Literal["exposures", "conversions"]
@@ -182,10 +183,14 @@ def process_batch(db: Engine, body: Envelope, kind: Kind) -> Counts:
     for attempt in range(3):
         try:
             with db.begin() as conn:
-                return store(conn, kind, rows, errors, len(body.items))
+                result = store(conn, kind, rows, errors, len(body.items))
+            for name in ("accepted", "duplicate", "rejected", "variant_mismatches"):
+                events.labels(name).inc(getattr(result, name) or 0)
+            return result
         except DBAPIError as exc:
             if not isinstance(exc.orig, DeadlockDetected) or attempt == 2:
                 raise
+            retries.inc()
             sleep(0.005 * 2**attempt)
     raise AssertionError("unreachable retry limit")
 

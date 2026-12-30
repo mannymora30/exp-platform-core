@@ -34,6 +34,14 @@ class ConfigCache:
                     self._entries[key] = (now + 5, record)
         return record
 
+    def age(self) -> float:
+        with self._lock:
+            now = self.clock()
+            return max(
+                (5 - (end - now) for end, _ in self._entries.values() if end > now),
+                default=0.0,
+            )
+
     def invalidate(self, key: str) -> None:
         with self._lock:
             self._entries.pop(key, None)

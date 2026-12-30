@@ -11,6 +11,7 @@ from sqlalchemy.exc import DBAPIError
 from exp_platform.db.tables import audit, experiments, layers, metrics, variants
 from exp_platform.domain.assignment import Experiment, State, Variant
 from exp_platform.domain.lifecycle import Command, Conflict, edit_action, transition
+from exp_platform.operations import retries
 
 
 class Missing(Exception):
@@ -222,6 +223,7 @@ def change(
         except DBAPIError as exc:
             if not isinstance(exc.orig, DeadlockDetected) or attempt == attempts:
                 raise
+            retries.inc()
     raise AssertionError("unreachable retry limit")
 
 

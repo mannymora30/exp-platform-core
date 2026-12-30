@@ -38,6 +38,8 @@ def require(scope: Scope) -> Callable[..., UUID]:
             raise Problem(401, "unauthorized")
         if principal[1] != scope:
             raise Problem(403, "wrong-scope")
+        if not request.app.state.limits.allow(principal[0]):
+            raise Problem(429, "rate-limited")
         return principal[0]
 
     return check

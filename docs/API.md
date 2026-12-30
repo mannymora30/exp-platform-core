@@ -1,6 +1,6 @@
 # HTTP contract · review draft
 
-Sections 1–5 are implemented. Section 6 describes planned routes and errors.
+Sections 1–6 are implemented. Operational endpoints are outside OpenAPI.
 The live schema is at /openapi.json and the interactive reference at /docs.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
@@ -360,8 +360,8 @@ GET /metrics
 HTTP/1.1 200 OK
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 
-# TYPE experiment_requests_total counter
-experiment_requests_total{route="assignments",status="2xx"} 1
+# TYPE experiment_request_seconds_count counter
+experiment_request_seconds_count{route="/v1/assignments",status="2xx"} 1
 ```
 
 ```http

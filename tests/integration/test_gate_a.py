@@ -128,7 +128,8 @@ def test_key_cli(client: TestClient, db: Engine) -> None:
         ("42601", 500),
         ("42P01", 500),
         ("22003", 500),
-        ("57014", 500),
+        ("57014", 503),
+        ("55P03", 503),
     ],
 )
 def test_storage_error_mapping(
