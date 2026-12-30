@@ -21,17 +21,24 @@ DB = Annotated[Engine, Depends(engine)]
 bearer = HTTPBearer(auto_error=False)
 
 
+def bearer_token(headers: list[str]) -> str | None:
+    """Accept exactly one well-formed Authorization header."""
+    if len(headers) != 1:
+        return None
+    scheme, _, token = headers[0].partition(" ")
+    if scheme.lower() != "bearer" or not token or not token.isascii():
+        return None
+    return token
+
+
 def require(scope: Scope) -> Callable[..., UUID]:
     def check(
         request: Request,
         db: DB,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     ) -> UUID:
-        headers = request.headers.getlist("authorization")
-        if credentials is None or len(headers) != 1:
-            raise Problem(401, "unauthorized")
-        scheme, _, token = headers[0].partition(" ")
-        if scheme.lower() != "bearer" or not token or not token.isascii():
+        token = bearer_token(request.headers.getlist("authorization"))
+        if credentials is None or token is None:
             raise Problem(401, "unauthorized")
         principal = authenticate(db, token)
         if principal is None:

@@ -1,6 +1,5 @@
 import json
 from collections.abc import Callable
-from threading import BoundedSemaphore
 from time import monotonic
 from uuid import uuid4
 
@@ -13,6 +12,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from exp_platform import operations as ops
+from exp_platform.api.admission import BATCHES, Admission
 from exp_platform.api.dependencies import DB, Admin
 from exp_platform.api.errors import configure_errors, problems, response
 from exp_platform.api.routes import assignments, events, experiments
@@ -24,9 +24,9 @@ MAX_BODY = 1 << 20
 class Boundary:
     """Reject oversized writes before FastAPI can buffer the full body."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, clock: Callable[[], float]) -> None:
         self.app = app
-        self.slots = BoundedSemaphore(2)
+        self.admission = Admission(clock)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -35,12 +35,17 @@ class Boundary:
         started = monotonic()
         request = Request(scope, receive)
         request.state.request_id = uuid4().hex
+        batch = request.url.path in BATCHES
 
         async def tagged(message: Message) -> None:
             if message["type"] == "http.response.start":
-                route = getattr(scope.get("route"), "path", "unmatched")
+                # A shed batch never reaches the router that sets scope["route"].
+                known = request.url.path if batch else "unmatched"
+                route = getattr(scope.get("route"), "path", known)
                 elapsed = monotonic() - started
                 status = message["status"]
+                if batch and status in (401, 403):
+                    self.admission.forget(request)
                 ops.latency.labels(route, f"{status // 100}xx").observe(elapsed)
                 ops.log.info(
                     json.dumps(
@@ -86,18 +91,17 @@ class Boundary:
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        if request.url.path not in {"/v1/exposures:batch", "/v1/conversions:batch"}:
+        if not batch:
             await self.app(scope, replay, tagged)
             return
-        if not self.slots.acquire(blocking=False):
-            busy = response(request, 503, "ingest-busy")
-            busy.headers["Retry-After"] = "1"
-            await busy(scope, receive, tagged)
+        refusal = await self.admission.refuse(request)
+        if refusal is not None:
+            await refusal(scope, receive, tagged)
             return
         try:
             await self.app(scope, replay, tagged)
         finally:
-            self.slots.release()
+            self.admission.batches.release()
 
 
 def create_app(
@@ -109,7 +113,7 @@ def create_app(
     app.state.cache = assignments.ConfigCache(clock)
     configure_errors(app)
 
-    app.add_middleware(Boundary)
+    app.add_middleware(Boundary, clock=clock)
     app.include_router(experiments.router, responses=problems(429))
     app.include_router(assignments.router, responses=problems(429))
     app.include_router(events.router, responses=problems(429))

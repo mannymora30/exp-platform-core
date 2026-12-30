@@ -22,6 +22,12 @@ events = Counter(
 retries = Counter(
     "experiment_deadlock_retries", "Retried transactions", registry=registry
 )
+shed = Counter(
+    "experiment_shed_batches",
+    "Batches refused before they could use a worker",
+    ["reason"],
+    registry=registry,
+)
 pool = Gauge("experiment_pool_used", "Connections checked out", registry=registry)
 age = Gauge(
     "experiment_cache_age_seconds", "Oldest active configuration", registry=registry

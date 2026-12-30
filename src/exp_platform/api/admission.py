@@ -1,0 +1,71 @@
+"""Decide whether a batch may enter before it can occupy a worker thread."""
+
+from collections.abc import Callable
+from threading import BoundedSemaphore
+
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import Response
+
+from exp_platform import operations as ops
+from exp_platform.api.dependencies import bearer_token
+from exp_platform.api.errors import database_error, response
+from exp_platform.db.keys import authenticate, digest
+
+BATCHES = frozenset({"/v1/exposures:batch", "/v1/conversions:batch"})
+
+
+class Admission:
+    """Two queues, so traffic without a proven key cannot crowd out real clients.
+
+    A key seen to be valid in the last minute goes straight to the batch slots.
+    Any other key first needs one of the lookup slots. This only picks a queue:
+    the route still checks every key in PostgreSQL, so revocation is immediate.
+    """
+
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self.clock = clock
+        self.batches = BoundedSemaphore(2)
+        self.lookups = BoundedSemaphore(2)
+        self._proven: dict[bytes, float] = {}
+
+    @staticmethod
+    def _shed(request: Request, reason: str) -> Response:
+        ops.shed.labels(reason).inc()
+        busy = response(request, 503, "ingest-busy")
+        busy.headers["Retry-After"] = "1"
+        return busy
+
+    async def refuse(self, request: Request) -> Response | None:
+        """Return a refusal, or None after taking a batch slot."""
+        token = bearer_token(request.headers.getlist("authorization"))
+        if token is None:
+            return response(request, 401, "unauthorized")
+        proof = digest(token)
+        if self._proven.get(proof, 0) <= self.clock():
+            self._proven.pop(proof, None)
+            if not self.lookups.acquire(blocking=False):
+                return self._shed(request, "lookup_slots")
+            try:
+                found = await run_in_threadpool(
+                    authenticate, request.app.state.engine, token
+                )
+            except SQLAlchemyError as exc:
+                return database_error(request, exc)
+            finally:
+                self.lookups.release()
+            if found is None:
+                return response(request, 401, "unauthorized")
+            if found[1] != "ingest":
+                return response(request, 403, "wrong-scope")
+            self._proven[proof] = self.clock() + 60
+        if not self.batches.acquire(blocking=False):
+            return self._shed(request, "batch_slots")
+        return None
+
+    def forget(self, request: Request) -> None:
+        """A key the route refused must prove itself again."""
+        token = bearer_token(request.headers.getlist("authorization"))
+        if token is not None:
+            self._proven.pop(digest(token), None)
