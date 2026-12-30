@@ -176,3 +176,32 @@ def test_pause_resume_vs_overlapping_start(client: TestClient, db: Engine) -> No
     assert not deadlocks
     assert client.get(path).json()["version"] == 1502
     assert client.get(other).json()["version"] == 1
+
+
+def test_reservation_lock_order(client: TestClient, db: Engine) -> None:
+    seed(client)
+    path = BASE + "/ranking-v1"
+    locks: list[str] = []
+
+    def trace(conn: Connection, cursor: Any, sql: str, *args: Any) -> None:
+        if sql.startswith("SELECT layers.id") and "FOR NO KEY UPDATE" in sql:
+            locks.append("layer")
+        elif sql.startswith("UPDATE experiments"):
+            locks.append("experiment")
+
+    event.listen(db, "before_cursor_execute", trace)
+    try:
+        for version, command in enumerate(
+            ("start", "pause", "start", "ramp", "stop"), 1
+        ):
+            locks.clear()
+            if command == "ramp":
+                result = client.patch(
+                    path, json={"version": version, "traffic_bps": 2000}
+                )
+            else:
+                result = client.post(f"{path}/{command}", json={"version": version})
+            assert result.status_code == 200
+            assert locks == ["layer", "experiment"], (command, locks)
+    finally:
+        event.remove(db, "before_cursor_execute", trace)
