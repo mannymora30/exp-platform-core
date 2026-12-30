@@ -119,6 +119,7 @@ def server(db: Engine) -> Iterator[tuple[subprocess.Popen[bytes], httpx.Client]]
         )
         try:
             with httpx.Client(
+                limits=httpx.Limits(max_connections=120),
                 base_url=f"http://127.0.0.1:{sock.getsockname()[1]}",
                 timeout=20,
                 trust_env=False,
