@@ -7,6 +7,8 @@ from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
 log = logging.getLogger("exp_platform.requests")
 log.setLevel(logging.INFO)
+if not log.hasHandlers():
+    log.addHandler(logging.StreamHandler())
 registry = CollectorRegistry()
 latency = Histogram(
     "experiment_request_seconds",

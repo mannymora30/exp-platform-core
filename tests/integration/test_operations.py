@@ -97,3 +97,15 @@ def test_privacy(
         assert secret not in json.dumps(logs) + metrics + "".join(
             r.text for r in replies
         )
+
+
+def test_timeout_config() -> None:
+    from exp_platform.config import database
+
+    engine = database()
+    try:
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("show lock_timeout").scalar_one() == "3s"
+            assert conn.exec_driver_sql("show statement_timeout").scalar_one() == "10s"
+    finally:
+        engine.dispose()
