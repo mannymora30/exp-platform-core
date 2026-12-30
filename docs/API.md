@@ -1,6 +1,6 @@
 # HTTP contract · review draft
 
-Sections 1–4 are implemented. Sections 5–6 describe planned routes and errors.
+Sections 1–5 are implemented. Section 6 describes planned routes and errors.
 The live schema is at /openapi.json and the interactive reference at /docs.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
@@ -234,31 +234,104 @@ HTTP/1.1 200 OK
 Content-Type: application/json
 
 {
-  "experiment":"ranking-v1","version":3,"preliminary":true,"trustworthy":false,
-  "planned_sample_size":1000,"eligible_units":2,"excluded_multi_variant":0,
-  "variant_mismatches":0,"warnings":["sample_size_not_reached","insufficient_data"],
-  "srm":{"status":"insufficient_data","p_value":null,"reason":"expected_count_below_5"},
-  "metrics":[
-    {"key":"conversion_rate","arms":[{"key":"control","n":1,"mean":0},{"key":"new","n":1,"mean":1}],
-     "comparisons":[{"treatment":"new","status":"insufficient_data","reason":"too_few_units",
-       "p_value":null,"adjusted_p_value":null,"absolute_ci":null,"relative_lift":null,"relative_ci":null}]},
-    {"key":"revenue_per_user","currency":"USD","unit":"minor",
-     "arms":[{"key":"control","n":1,"mean":0},{"key":"new","n":1,"mean":2599}],
-     "comparisons":[{"treatment":"new","status":"insufficient_data","reason":"too_few_units",
-       "p_value":null,"adjusted_p_value":null,"absolute_ci":null,"relative_lift":null,"relative_ci":null}]}
+  "experiment": "ranking-v1",
+  "version": 3,
+  "as_of": "2026-01-04T00:00:00Z",
+  "preliminary": true,
+  "trustworthy": false,
+  "planned_sample_size": 1000,
+  "exposed_units": 2,
+  "eligible_units": 2,
+  "excluded_multi_variant": 0,
+  "excluded_unknown": 0,
+  "variant_mismatches": 0,
+  "open_windows": 0,
+  "currency": "USD",
+  "warnings": [
+    "sample_size_not_reached",
+    "insufficient_data"
+  ],
+  "srm": {
+    "status": "insufficient_data",
+    "p_value": null,
+    "reason": "expected_count_below_5"
+  },
+  "metrics": [
+    {
+      "key": "conversion_rate",
+      "arms": [
+        {
+          "key": "control",
+          "n": 1,
+          "mean": null,
+          "ci": null
+        },
+        {
+          "key": "new",
+          "n": 1,
+          "mean": null,
+          "ci": null
+        }
+      ],
+      "comparisons": [
+        {
+          "treatment": "new",
+          "status": "insufficient_data",
+          "reason": "too_few_units",
+          "statistic": null,
+          "p_value": null,
+          "adjusted_p_value": null,
+          "difference": null,
+          "absolute_ci": null,
+          "relative_lift": null,
+          "relative_ci": null,
+          "relative_reason": null
+        }
+      ]
+    },
+    {
+      "key": "revenue_per_user",
+      "arms": [
+        {
+          "key": "control",
+          "n": 1,
+          "mean": null,
+          "ci": null
+        },
+        {
+          "key": "new",
+          "n": 1,
+          "mean": null,
+          "ci": null
+        }
+      ],
+      "comparisons": [
+        {
+          "treatment": "new",
+          "status": "insufficient_data",
+          "reason": "too_few_units",
+          "statistic": null,
+          "p_value": null,
+          "adjusted_p_value": null,
+          "difference": null,
+          "absolute_ci": null,
+          "relative_lift": null,
+          "relative_ci": null,
+          "relative_reason": null
+        }
+      ]
+    }
   ]
 }
 ```
 
-The example is a separate two-user fixture. Each comparison is against control.
-Rates and relative lifts are fractions, intervals are two-element arrays,
-and money means retain minor-unit precision. An undefined relative lift also
-has a `relative_reason` when the absolute comparison is available. Suppress
-relative lift for fewer than 25 control conversions or a control revenue
-mean at or below five control standard errors. A zero baseline is always
-undefined. The z-test needs at least ten conversions and ten nonconversions
-in each arm. These are provisional Phase 4 simulation targets. Failed SRM sets `trustworthy:false` and adds
-`sample_ratio_mismatch` before any effect estimates are displayed.
+This synthetic two-user example has closed windows. The first arm is
+control. Arm sample sizes apply to each comparison against that arm.
+Money uses the currency's minor unit. Rates and lifts are fractions.
+A null arm mean means there was no usable interval. Read warnings before
+interpreting estimates. Any warning makes trustworthy false. A failed
+ratio check puts sample_ratio_mismatch first. See [statistics](STATISTICS.md)
+for thresholds and limitations.
 
 ## 6. Operational endpoints and errors
 

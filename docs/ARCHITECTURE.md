@@ -195,12 +195,11 @@ purchases removes the people who bought nothing and inflates conversion.
    delta-method intervals for relative lift. Return null and a reason for
    a zero or poorly estimated control mean. Require at least ten conversions
    and ten nonconversions in each arm for the z-test and its interval.
-   Require at least 25 control conversions for relative conversion lift.
-   For relative revenue lift require a positive control mean greater than
-   five times its standard error. These gates are provisional: 25 rare
-   successes imply roughly 20% relative sampling error, as does a mean
-   five standard errors from zero. Neither guarantees coverage. Suppress
-   only the relative estimate when its gate alone fails. Insufficient
+   For relative effects screen precision on the combined sample for each
+   pair, projected to the control size. Require 25 expected buyers for
+   conversion or a pooled revenue mean above five projected standard
+   errors. Apply the delta method to the log ratio and transform back.
+   See STATISTICS.md for measured selection effects. Insufficient
    samples, degenerate comparison variance and nonfinite results get
    explicit reasons, never NaN.
    Apply Holm correction within each metric across treatment comparisons.
@@ -221,11 +220,7 @@ permits it, but not relative lift.
 continuous monitoring. Consider a maturity cutoff and a separately approved
 sequential design. Validate against raw SciPy fixtures, seeded A/A and
 planted-effect simulations, and deliberately broken and healthy splits.
-In Phase 4, simulate known effects across rare and common rates, unequal
-arm sizes and zero-heavy, skewed revenue. Sweep both sides of each gate.
-Report coverage among emitted 95% intervals, Monte Carlo uncertainty and
-the fraction suppressed, by scenario. Revise gates if coverage is poor;
-do not claim nominal coverage from the thresholds alone.
+See [simulation evidence](STATISTICS.md) for conditional coverage and caveats.
 
 ## 6. Operations and access
 
@@ -297,4 +292,4 @@ tested process exists, use synthetic data only.
 
 UUIDs are unique per event type. Attribution includes both endpoints.
 Planned size is a single total across eligible units. Holm runs per metric.
-No drain interval. The statistical gates require Phase 4 validation.
+No drain interval. The statistical gates are calibrated on synthetic data only.
