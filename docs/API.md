@@ -1,0 +1,303 @@
+# HTTP contract · review draft
+
+Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
+are synthetic. The service issues a request ID on every response. Use a
+bearer API key; no key appears in examples. Admin manages layers and
+experiments and reads results. Ingest handles assignments and events.
+Health probes are unauthenticated; metrics are restricted to internal
+scrapes. Times are RFC 3339 with an offset, returned in UTC.
+
+## 1. Create a layer and draft
+
+```http
+POST /v1/layers
+Content-Type: application/json
+
+{"key":"search","salt":"search-2026"}
+```
+
+```http
+HTTP/1.1 201 Created
+Content-Type: application/json
+
+{"key":"search","salt":"search-2026"}
+```
+
+```http
+POST /v1/experiments
+Content-Type: application/json
+
+{
+  "key":"ranking-v1","layer":"search","salt":"ranking-2026",
+  "bucket_range":{"start":0,"end_exclusive":6000},"traffic_bps":1000,
+  "variants":[{"key":"control","weight_bps":5000},{"key":"new","weight_bps":5000}],
+  "metrics":["conversion_rate","revenue_per_user"],
+  "planned_sample_size":1000,"attribution_seconds":86400,"currency":"USD"
+}
+```
+
+```http
+HTTP/1.1 201 Created
+Location: /v1/experiments/ranking-v1
+Content-Type: application/json
+
+{"key":"ranking-v1","state":"draft","version":1}
+```
+
+The first arm is the control. Array order defines the cumulative weights.
+Identifiers are lowercase ASCII slugs, up to 64 characters, starting with a
+letter. Salts are nonsecret, immutable after first start, and unique within
+their namespace. One metric or both may be selected.
+
+## 2. Read and change configuration
+
+```http
+GET /v1/experiments?limit=20
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items":[{"key":"ranking-v1","state":"draft","version":1}],"next_cursor":null}
+```
+
+Use the opaque next cursor in the next request. Sort by ascending immutable
+database ID. Default limit 20, maximum 100. A null cursor ends the list.
+
+```http
+GET /v1/experiments/ranking-v1
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "key":"ranking-v1","state":"draft","version":1,"layer":"search","salt":"ranking-2026",
+  "bucket_range":{"start":0,"end_exclusive":6000},"traffic_bps":1000,
+  "variants":[{"key":"control","weight_bps":5000},{"key":"new","weight_bps":5000}],
+  "metrics":["conversion_rate","revenue_per_user"],
+  "planned_sample_size":1000,"attribution_seconds":86400,"currency":"USD",
+  "started_at":null,"stopped_at":null
+}
+```
+
+Every write below requires the current version. PATCH replaces supplied
+fields, including entire arrays, and leaves omitted fields unchanged. After
+first start, PATCH accepts only a strict increase in traffic. State changes
+are separate actions, each returning the new version. Start also resumes a
+paused experiment; stop is final.
+
+```http
+POST /v1/experiments/ranking-v1/start
+Content-Type: application/json
+
+{"version":1}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"key":"ranking-v1","state":"running","version":2}
+```
+
+```http
+PATCH /v1/experiments/ranking-v1
+Content-Type: application/json
+
+{"version":2,"traffic_bps":3000}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"key":"ranking-v1","state":"running","version":3}
+```
+
+```http
+POST /v1/experiments/ranking-v1/pause
+Content-Type: application/json
+
+{"version":3}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"key":"ranking-v1","state":"paused","version":4}
+```
+
+```http
+POST /v1/experiments/ranking-v1/stop
+Content-Type: application/json
+
+{"version":4}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"key":"ranking-v1","state":"stopped","version":5}
+```
+
+## 3. Assign without writing
+
+The unit ID is an opaque, nonempty UTF-8 string of up to 256 bytes. Supply
+1–50 distinct experiment keys. Results preserve request order. A
+missing experiment returns 404 for the request. Check state first, then
+layer, then traffic. A null variant always carries a reason.
+
+```http
+POST /v1/assignments
+Content-Type: application/json
+
+{"unit_id":"visitor-11","experiments":["ranking-v1","checkout-v1"]}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"assignments":[
+  {"experiment":"ranking-v1","version":3,"reason":"assigned","variant":"new"},
+  {"experiment":"checkout-v1","version":4,"reason":"not_running","variant":null}
+]}
+```
+
+The other reasons are `not_in_layer_range` and `not_in_traffic`. No assignment
+creates an exposure. This example uses ranking-v1 at running version 3
+and a separate paused checkout-v1 at version 4. With the salts in section 1,
+visitor-11 has layer, traffic and variant buckets (3104, 818, 6021); it
+qualifies for new. Visitor-119 has (3451, 169, 3987) and qualifies for control.
+Visitor-17 has (12, 9033, 8045) and returns not_in_traffic at 3000 bps.
+
+## 4. Ingest events
+
+Each envelope contains 1–500 items. Invalid envelopes fail with 422. A valid
+envelope may contain invalid items: report each rejection using its zero-based
+index. A successful response accounts for every item and is sent after commit.
+An unknown or mismatched observed variant is retained if syntactically valid.
+Mismatch counts apply only to newly accepted rows. Retry with the original UUID
+and payload. UUID uniqueness is global within each event kind.
+Process valid items in ascending event_id order, preserving original error
+indices. On SQLSTATE 40P01, roll back and retry the whole transaction at
+most twice. Return 503 without success counts if retries are exhausted.
+
+A body with invalid UTF-8 or malformed JSON fails as a request (400).
+For decoded items reject NUL and unpaired surrogate escapes as invalid
+text, or amounts outside 0–9223372036854775807. Use stable reasons
+invalid_text or invalid_amount. Invalid items do not block valid siblings.
+A unit outside the layer or current traffic has no expected
+variant: store the exposure and count it as a mismatch.
+
+```http
+POST /v1/exposures:batch
+Content-Type: application/json
+
+{"items":[
+  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-11","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
+  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-11","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
+  {"event_id":"00000000-0000-4000-8000-000000000012","experiment":"ranking-v1","unit_id":"visitor-119","variant":"control","occurred_at":"2026-01-02T12:06:00Z"}
+]}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"accepted":1,"duplicate":1,"rejected":1,"variant_mismatches":0,
+ "errors":[{"index":2,"reason":"future_timestamp"}]}
+```
+
+Assume ranking-v1 started at 10:00 UTC on January 2 and the server
+received both batches at 12:00 UTC. A timestamp exactly
+five minutes ahead is allowed. Use server receipt time, not the client clock.
+
+```http
+POST /v1/conversions:batch
+Content-Type: application/json
+
+{"items":[{"event_id":"00000000-0000-4000-8000-000000000021","experiment":"ranking-v1",
+ "unit_id":"visitor-11","amount_minor":2599,"currency":"USD","occurred_at":"2026-01-02T11:30:00Z"}]}
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"accepted":1,"duplicate":0,"rejected":0,"errors":[]}
+```
+
+Amounts are nonnegative integer minor units. Wrong currency, missing fields,
+unknown experiments and draft experiments are item-level rejections.
+Paused experiments accept events. Reject exposures before started_at minus
+five minutes (before_start). At stop, use inclusive occurrence cutoffs:
+stopped_at for exposures and stopped_at + attribution_seconds for conversions.
+Reject later items as after_cutoff. Receipt may be later; attribution still
+requires a qualifying first exposure and its own inclusive window.
+
+## 5. Inspect results
+
+```http
+GET /v1/experiments/ranking-v1/results
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "experiment":"ranking-v1","version":3,"preliminary":true,"trustworthy":false,
+  "planned_sample_size":1000,"eligible_units":2,"excluded_multi_variant":0,
+  "variant_mismatches":0,"warnings":["sample_size_not_reached","insufficient_data"],
+  "srm":{"status":"insufficient_data","p_value":null,"reason":"expected_count_below_5"},
+  "metrics":[
+    {"key":"conversion_rate","arms":[{"key":"control","n":1,"mean":0},{"key":"new","n":1,"mean":1}],
+     "comparisons":[{"treatment":"new","status":"insufficient_data","reason":"too_few_units",
+       "p_value":null,"adjusted_p_value":null,"absolute_ci":null,"relative_lift":null,"relative_ci":null}]},
+    {"key":"revenue_per_user","currency":"USD","unit":"minor",
+     "arms":[{"key":"control","n":1,"mean":0},{"key":"new","n":1,"mean":2599}],
+     "comparisons":[{"treatment":"new","status":"insufficient_data","reason":"too_few_units",
+       "p_value":null,"adjusted_p_value":null,"absolute_ci":null,"relative_lift":null,"relative_ci":null}]}
+  ]
+}
+```
+
+The example is a separate two-user fixture. Each comparison is against control.
+Rates and relative lifts are fractions, intervals are two-element arrays,
+and money means retain minor-unit precision. An undefined relative lift also
+has a `relative_reason` when the absolute comparison is available. Suppress
+relative lift for fewer than 25 control conversions or a control revenue
+mean at or below five control standard errors. A zero baseline is always
+undefined. The z-test needs at least ten conversions and ten nonconversions
+in each arm. These are provisional Phase 4 simulation targets. Failed SRM sets `trustworthy:false` and adds
+`sample_ratio_mismatch` before any effect estimates are displayed.
+
+## 6. Operational endpoints and errors
+
+```http
+GET /healthz
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"status":"alive"}
+```
+
+```http
+GET /readyz
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"status":"ready"}
+```
+
+```http
+GET /metrics
+
+HTTP/1.1 200 OK
+Content-Type: text/plain; version=0.0.4; charset=utf-8
+
+# TYPE experiment_requests_total counter
+experiment_requests_total{route="assignments",status="2xx"} 1
+```
+
+```http
+HTTP/1.1 409 Conflict
+Content-Type: application/problem+json
+
+{"type":"urn:exp-platform:version-conflict","title":"Version conflict","status":409,
+ "detail":"Read the current version before retrying.","request_id":"req-01","current_version":3}
+```
+
+All request-level errors follow RFC 9457. Return 401 for absent or invalid
+keys, 403 for a wrong scope, 404 for unknown resources, 409 for version,
+overlap or transition conflicts, 422 for invalid requests, 429 with
+Retry-After for rate limits and 503 for unavailable storage. No exception
+details, request bodies, raw unit IDs or API keys in error messages.
