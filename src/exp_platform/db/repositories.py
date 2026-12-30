@@ -224,6 +224,13 @@ def change(
             target, action = transition(state, modification)
             values = {"state": target}
             if action == "start":
+                # Concurrent GiST inserts can deadlock before reporting overlap.
+                # Serialize new reservations per layer, not across the service.
+                conn.execute(
+                    select(layers.c.id)
+                    .where(layers.c.layer_key == current.layer)
+                    .with_for_update(key_share=True)
+                ).scalar_one()
                 values["started_at"] = func.clock_timestamp()
             elif action == "stop":
                 values["stopped_at"] = func.clock_timestamp()
