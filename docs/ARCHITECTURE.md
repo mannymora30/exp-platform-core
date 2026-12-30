@@ -4,7 +4,7 @@
 variant, and have a delayed purchase counted once without losing everyone
 who bought nothing?
 
-This is a portfolio design, not a deployed service. The [schema](schema.sql),
+This is a portfolio design, not a deployed service. The [migration](../migrations/versions/0001_initial.py),
 [HTTP examples](API.md) and [file plan](FILE_TREE.md) are the review surface.
 
 ## 1. One service, one database

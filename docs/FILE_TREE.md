@@ -8,11 +8,11 @@ exp-platform-core/
 ├── AGENTS.md
 ├── docs/
 │   ├── FILE_TREE.md
-│   ├── schema.sql
 │   ├── API.md
 │   └── ARCHITECTURE.md
 ├── .gitignore
 ├── pyproject.toml
+├── uv.lock
 ├── .github/workflows/ci.yml
 ├── src/exp_platform/
 │   ├── __init__.py
@@ -22,13 +22,16 @@ exp-platform-core/
 │   │   ├── lifecycle.py
 │   │   └── statistics.py
 │   ├── db/
+│   │   ├── __init__.py
 │   │   ├── tables.py
 │   │   ├── repositories.py
 │   │   └── sql/
 │   │       ├── population.sql
 │   │       └── metric_totals.sql
 │   ├── api/
+│   │   ├── __init__.py
 │   │   ├── routes/
+│   │   │   ├── __init__.py
 │   │   │   ├── experiments.py
 │   │   │   ├── assignments.py
 │   │   │   ├── ingestion.py
