@@ -48,3 +48,15 @@ insert sorts by UUID then input index and commits before confirming counts.
 A retry uses the original event IDs. The delivery test synchronizes inserts
 on separate connections. The event tests create a real advisory-lock cycle
 and independently force SQLSTATE 40P01 through the retry limit.
+
+## Worker starvation
+
+A semaphore inside a synchronous handler kept waiting batches in worker
+threads. The 100-client uvicorn benchmark holds an exclusive table lock
+until the pause returns. With 120 HTTP connections available the old
+pause hit a two-second read timeout. With nonblocking ASGI admission
+before dependencies, 98 requests finished early and pause took
+0.08904475600000694 seconds. Two writers were admitted. Replay with
+unchanged IDs recovered every row exactly once. Busy clients must honor
+Retry-After and retry with jitter. Run pytest -m benchmark -s on an
+isolated machine. Blocking the table is a synthetic fault.

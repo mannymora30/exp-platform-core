@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from threading import BoundedSemaphore
 from time import monotonic
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ class Boundary:
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        self.slots = BoundedSemaphore(2)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -61,7 +63,18 @@ class Boundary:
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        await self.app(scope, replay, tagged)
+        if request.url.path not in {"/v1/exposures:batch", "/v1/conversions:batch"}:
+            await self.app(scope, replay, tagged)
+            return
+        if not self.slots.acquire(blocking=False):
+            busy = response(request, 503, "ingest-busy")
+            busy.headers["Retry-After"] = "1"
+            await busy(scope, receive, tagged)
+            return
+        try:
+            await self.app(scope, replay, tagged)
+        finally:
+            self.slots.release()
 
 
 def create_app(

@@ -4,7 +4,6 @@ import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
-from threading import BoundedSemaphore
 from time import sleep
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -178,16 +177,6 @@ def store(
     )
 
 
-# Keep CPU-heavy validation and insert transactions from occupying all
-# request workers and connections during a burst of large batches.
-_batch_slots = BoundedSemaphore(2)
-
-
-def ingest(db: Engine, body: Envelope, kind: Kind) -> Counts:
-    with _batch_slots:
-        return process_batch(db, body, kind)
-
-
 def process_batch(db: Engine, body: Envelope, kind: Kind) -> Counts:
     rows, errors = prepare(body.items, kind)
     for attempt in range(3):
@@ -203,9 +192,9 @@ def process_batch(db: Engine, body: Envelope, kind: Kind) -> Counts:
 
 @router.post("/exposures:batch", response_model_exclude_none=True)
 def exposures(body: Envelope, db: DB, actor: Ingest) -> Counts:
-    return ingest(db, body, "exposures")
+    return process_batch(db, body, "exposures")
 
 
 @router.post("/conversions:batch", response_model_exclude_none=True)
 def conversions(body: Envelope, db: DB, actor: Ingest) -> Counts:
-    return ingest(db, body, "conversions")
+    return process_batch(db, body, "conversions")

@@ -55,6 +55,7 @@ def test_opposite_order(client: TestClient, db: Engine, ingest: dict[str, str]) 
     )
 
 
+@pytest.mark.benchmark
 def test_pause_api(client: TestClient, ingest: dict[str, str]) -> None:
     start(client)
     barrier = Barrier(9, timeout=20)
@@ -66,6 +67,9 @@ def test_pause_api(client: TestClient, ingest: dict[str, str]) -> None:
             response = client.post(
                 EXP, json={"items": [item() for _ in range(500)]}, headers=ingest
             )
+            if response.status_code == 503:
+                assert response.headers["Retry-After"] == "1"
+                continue
             assert response.json()["accepted"] == 500
             n += 1
         return n

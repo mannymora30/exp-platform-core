@@ -1,3 +1,4 @@
+
 """Database-path comparison. Enable the adverse control only in a disposable DB."""
 
 import os
@@ -6,6 +7,7 @@ from threading import Barrier
 from time import monotonic
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from test_experiments import BASE, seed
@@ -13,6 +15,7 @@ from test_experiments import BASE, seed
 from exp_platform.db.repositories import change
 
 
+@pytest.mark.benchmark
 def test_pause_under_ingestion(client: TestClient, db: Engine) -> None:
     seed(client)
     assert (
