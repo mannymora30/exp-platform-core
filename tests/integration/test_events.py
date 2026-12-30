@@ -212,3 +212,65 @@ def test_event_deadlock(
             conn.exec_driver_sql("DROP TRIGGER fail_event ON exposures")
             conn.exec_driver_sql("DROP FUNCTION fail_event()")
             conn.exec_driver_sql("DROP SEQUENCE tries")
+
+
+def test_real_deadlock_replay(
+    client: TestClient, ingest: dict[str, str], db: Engine
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+
+    start(client)
+    # A second transaction holds B. Ingestion acquires A and waits on B.
+    # Only the first attempt forms a cycle. The competing transaction has
+    # a longer detector timeout so the ingestion connection is the victim.
+    with db.begin() as conn:
+        conn.exec_driver_sql("CREATE SEQUENCE cycle_attempt")
+        conn.exec_driver_sql("""
+            CREATE FUNCTION cycle() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF nextval('cycle_attempt')=1 THEN
+                SET LOCAL deadlock_timeout='100ms';
+                PERFORM pg_advisory_xact_lock(71201);
+                PERFORM pg_advisory_xact_lock(71202);
+              END IF;
+              RETURN NEW;
+            END $$""")
+        conn.exec_driver_sql(
+            "CREATE TRIGGER cycle AFTER INSERT ON conversions "
+            "FOR EACH STATEMENT EXECUTE FUNCTION cycle()"
+        )
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            with db.begin() as conn:
+                conn.exec_driver_sql("SET LOCAL deadlock_timeout='5s'")
+                conn.exec_driver_sql("SELECT pg_advisory_xact_lock(71202)")
+                job = pool.submit(
+                    client.post, BUY, json={"items": [buy()]}, headers=ingest
+                )
+                deadline = monotonic() + 10
+                while not conn.exec_driver_sql(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' "
+                    "AND objid=71202 AND NOT granted AND database=(SELECT oid "
+                    "FROM pg_database WHERE datname=current_database()))"
+                ).scalar_one():
+                    assert monotonic() < deadline
+                conn.exec_driver_sql("SELECT pg_advisory_xact_lock(71201)")
+            assert job.result().json()["accepted"] == 1
+        with db.connect() as conn:
+            assert (
+                conn.exec_driver_sql(
+                    "SELECT last_value FROM cycle_attempt"
+                ).scalar_one()
+                == 2
+            )
+            assert (
+                conn.exec_driver_sql("SELECT count(*) FROM conversions").scalar_one()
+                == 1
+            )
+        print("Real advisory deadlock: attempts=2 stored=1")
+    finally:
+        with db.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER cycle ON conversions")
+            conn.exec_driver_sql("DROP FUNCTION cycle()")
+            conn.exec_driver_sql("DROP SEQUENCE cycle_attempt")

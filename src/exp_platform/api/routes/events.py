@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
+from threading import BoundedSemaphore
 from time import sleep
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -152,14 +153,19 @@ def store(
     size: int,
 ) -> Counts:
     if kind == "exposures":
-        configs = configurations(conn, {r["experiment"] for r in rows})
+        configs = {
+            key: replace(cfg, state="running")
+            for key, cfg in configurations(
+                conn, {r["experiment"] for r in rows}
+            ).items()
+        }
+        expected: dict[tuple[str, str], str | None] = {}
         for row in rows:
-            cfg = configs.get(row["experiment"])
-            row["expected"] = (
-                assign(replace(cfg, state="running"), row["unit_id"]).variant
-                if cfg
-                else None
-            )
+            key = row["experiment"], row["unit_id"]
+            if key not in expected:
+                cfg = configs.get(key[0])
+                expected[key] = assign(cfg, key[1]).variant if cfg else None
+            row["expected"] = expected[key]
     result = conn.execute(text(statement(kind)), {"payload": json.dumps(rows)}).one()
     errors = invalid + [Rejection(**e) for e in result.errors or []]
     errors.sort(key=lambda e: e.index)
@@ -172,7 +178,17 @@ def store(
     )
 
 
+# Keep CPU-heavy validation and insert transactions from occupying all
+# request workers and connections during a burst of large batches.
+_batch_slots = BoundedSemaphore(2)
+
+
 def ingest(db: Engine, body: Envelope, kind: Kind) -> Counts:
+    with _batch_slots:
+        return process_batch(db, body, kind)
+
+
+def process_batch(db: Engine, body: Envelope, kind: Kind) -> Counts:
     rows, errors = prepare(body.items, kind)
     for attempt in range(3):
         try:

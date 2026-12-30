@@ -1,6 +1,6 @@
 # HTTP contract · review draft
 
-Phase 2 implements sections 1–3. Sections 4–6 describe future work.
+Sections 1–4 are implemented. Sections 5–6 describe planned routes and errors.
 The live schema is at /openapi.json and the interactive reference at /docs.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
@@ -305,3 +305,14 @@ keys, 403 for a wrong scope, 404 for unknown resources, 409 for version,
 overlap or transition conflicts, 422 for invalid requests, 429 with
 Retry-After for rate limits and 503 for unavailable storage. No exception
 details, request bodies, raw unit IDs or API keys in error messages.
+
+### Timestamp and retry details
+
+Supply RFC 3339 timestamps with a numeric offset or Z and at most six
+fractional digits. Invalid items retain their original index. The first
+valid occurrence of an event UUID wins within a batch. A replay is
+validated again against current lifecycle cutoffs, so a previously
+accepted item outside a newly applied stop cutoff can be rejected.
+No counts are returned for a transaction that fails to commit.
+The timeout-specific handling for 55P03 and 57014 belongs with the
+operational timeouts in Gate D.
