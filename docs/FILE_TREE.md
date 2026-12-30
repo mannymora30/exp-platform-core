@@ -70,9 +70,8 @@ exp-platform-core/
 ```
 
 Phase 1 introduces assignment, unit tests, tooling and CI. Phase 2 adds the
-database, migration, lifecycle and assignment API. Phases 3–5 add ingestion,
-reporting and operations in that order. Phase 3 includes the offline
-first-admin bootstrap and the opposite-order retry race. Phase 4 validates
+database, migration, lifecycle, assignment API and first-admin bootstrap. Phases 3–5 add ingestion,
+reporting and operations in that order. Phase 3 includes the opposite-order retry race. Phase 4 validates
 the inference gates with coverage simulations. Phase 6 introduces the dashboard,
 local stack and seeded demo. Phase 7 adds load evidence and the README.
 The optional Spark job is not part of this repository.

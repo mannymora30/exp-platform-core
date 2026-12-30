@@ -136,7 +136,7 @@ Content-Type: application/json
 ## 3. Assign without writing
 
 The unit ID is an opaque, nonempty UTF-8 string of up to 256 bytes. Supply
-one or more distinct experiment keys. Results preserve request order. A
+1–50 distinct experiment keys. Results preserve request order. A
 missing experiment returns 404 for the request. Check state first, then
 layer, then traffic. A null variant always carries a reason.
 
@@ -174,11 +174,11 @@ Process valid items in ascending event_id order, preserving original error
 indices. On SQLSTATE 40P01, roll back and retry the whole transaction at
 most twice. Return 503 without success counts if retries are exhausted.
 
-Reject an item containing NUL, invalid UTF-8 (including unpaired Unicode
-surrogates), or an amount outside 0–9223372036854775807. Use stable reasons
+A body with invalid UTF-8 or malformed JSON fails as a request (400).
+For decoded items reject NUL and unpaired surrogate escapes as invalid
+text, or amounts outside 0–9223372036854775807. Use stable reasons
 invalid_text or invalid_amount. Invalid items do not block valid siblings.
-Only a malformed envelope whose item boundaries cannot be recovered fails
-as a request. A unit outside the layer or current traffic has no expected
+A unit outside the layer or current traffic has no expected
 variant: store the exposure and count it as a mismatch.
 
 ```http

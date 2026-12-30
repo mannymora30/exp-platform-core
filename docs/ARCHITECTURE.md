@@ -101,10 +101,9 @@ accepted and valid non-inserts as duplicates. A repeated UUID within a batch
 has one winner, the first valid occurrence. Treat the UUID as the identity,
 not the payload. There is no cross-kind uniqueness constraint.
 
-Validate text before binding: reject NUL, invalid UTF-8 and unpaired
-surrogates per item. Preserve item boundaries when decoding invalid UTF-8
-inside a string; reject the affected item, not the batch. Only broken
-envelope structure is a request error. Check the nonnegative bigint range
+Reject invalid UTF-8 and malformed JSON at the request boundary (400).
+For decoded items reject NUL and unpaired surrogate escapes before binding.
+No custom byte-level parser is needed. Check the nonnegative bigint range
 before casting amounts. Keep original error indices. Sort valid inserts
 by UUID in the actual INSERT source, breaking ties by input position. This
 orders competing unique-index locks. On SQLSTATE 40P01 roll back and retry
@@ -216,7 +215,7 @@ served by another process or held by a client. A five-second drain would
 not bound client retention. Document this limitation and encourage clients
 to reassign rather than caching decisions indefinitely.
 
-Phase 3 plans an offline scripts/bootstrap_admin.py command. Under an
+Phase 2 includes an offline scripts/bootstrap_admin.py command. Under an
 exclusive bootstrap lock, refuse if an admin key already exists, generate
 one high-entropy key, commit only its digest, then print the key once to
 a trusted terminal. No endpoint, logs or plaintext recovery. If delivery

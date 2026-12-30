@@ -150,3 +150,28 @@ def test_invalid_arms(variants: tuple[Variant, ...]) -> None:
 def test_invalid_limits(start: int, end: int, traffic: int) -> None:
     with pytest.raises(ValueError):
         replace(RANKING, start=start, end_exclusive=end, traffic_bps=traffic)
+
+
+@pytest.mark.parametrize("key", ["", "1a", "A", "a b", "a\n", "a" * 65, "é"])
+def test_invalid_variant_key(key: str) -> None:
+    with pytest.raises(ValueError):
+        Variant(key, 1)
+
+
+def test_invalid_experiment_state() -> None:
+    with pytest.raises(ValueError):
+        replace(RANKING, state="unknown")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("salt", ["", "a\0b", "ü" * 64 + "x", "\ud800"])
+def test_invalid_experiment_salt(salt: str) -> None:
+    with pytest.raises(ValueError):
+        replace(RANKING, experiment_salt=salt)
+
+
+def test_unit_id_256_and_257_bytes() -> None:
+    unit = "ü" * 128
+    assert len(unit.encode()) == 256
+    assert isinstance(assign(RANKING, unit), Decision)
+    with pytest.raises(ValueError):
+        assign(RANKING, unit + "x")
