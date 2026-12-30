@@ -181,3 +181,5 @@ def test_callback() -> None:
                 },
             )
             assert msg in result.text and secret not in result.text
+            # An error must leave the selected experiment alone.
+            assert ("pick" in result.get_json()["response"]) == (mode == 0)

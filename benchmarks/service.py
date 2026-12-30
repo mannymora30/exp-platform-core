@@ -205,10 +205,12 @@ def main() -> None:
                     drive(bench.port, requests, rate), side(args.seconds)
                 )
 
+            # Side effects at the breaking point say little about normal use.
+            steady = max(1, best * 6 // 10)
             for other in ("report", "pause"):
-                print(f"\n== {other}s during ingestion at {best}/s")
+                print(f"\n== {other}s during ingestion at {steady}/s")
                 load, times = asyncio.run(
-                    together(bench.batches(best * args.seconds), best, other)
+                    together(bench.batches(steady * args.seconds), steady, other)
                 )
                 print(f"ingestion   {load.line()}")
                 summary(other, times)

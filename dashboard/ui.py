@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
-from dash import Dash, Input, Output, State, ctx, dcc, html
+from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
 
 Row = dict[str, Any]
 SLUG = re.compile("[a-z][a-z0-9_-]{0,63}")
@@ -389,6 +389,8 @@ def dashboard(api: httpx.Client) -> Dash:
             msg = "API unavailable. Refresh after recovery."
         except ValueError as err:
             msg = str(err)
-        return None, None, msg, choices, key
+        # Emptying the options would clear the selection, which reruns this
+        # callback and wipes the message before anyone can read it.
+        return None, None, msg, choices or no_update, no_update
 
     return app
