@@ -214,12 +214,13 @@ def change(
     actor: UUID,
     modification: Command | dict[str, Any],
 ) -> Record:
-    for attempt in range(3):
+    attempts = 3
+    for attempt in range(1, attempts + 1):
         try:
             with engine.begin() as conn:
                 return _change(conn, key, version, actor, modification)
         except DBAPIError as exc:
-            if not isinstance(exc.orig, DeadlockDetected) or attempt == 2:
+            if not isinstance(exc.orig, DeadlockDetected) or attempt == attempts:
                 raise
     raise AssertionError("unreachable retry limit")
 
