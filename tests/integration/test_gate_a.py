@@ -1,0 +1,118 @@
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+from test_experiments import BASE, seed
+from test_http import PATH, PRIVATE, safe
+
+from exp_platform.db.keys import digest
+
+
+@pytest.mark.parametrize("failures", [1, 2, 3])
+def test_retry_whole_transaction(client: TestClient, db: Engine, failures: int) -> None:
+    seed(client)
+    path = BASE + "/ranking-v1"
+    assert client.post(path + "/start", json={"version": 1}).status_code == 200
+    before = client.get(path).json()
+    # A sequence survives transaction rollback; an audit insert does not.
+    with db.begin() as conn:
+        conn.exec_driver_sql("CREATE SEQUENCE gate_attempt")
+        conn.exec_driver_sql(f"""
+            CREATE FUNCTION gate_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF nextval('gate_attempt') <= {failures} THEN
+                RAISE EXCEPTION 'synthetic failure' USING ERRCODE = '40P01';
+              END IF;
+              RETURN NEW;
+            END $$""")
+        conn.exec_driver_sql(
+            "CREATE TRIGGER gate_failure AFTER INSERT ON experiment_audit "
+            "FOR EACH ROW EXECUTE FUNCTION gate_failure()"
+        )
+    try:
+        result = client.post(path + "/pause", json={"version": 2})
+        with db.connect() as conn:
+            attempts = conn.exec_driver_sql(
+                "SELECT last_value FROM gate_attempt"
+            ).scalar_one()
+            versions = (
+                conn.exec_driver_sql(
+                    "SELECT version FROM experiment_audit ORDER BY version"
+                )
+                .scalars()
+                .all()
+            )
+        print(
+            f"forced={failures} attempts={attempts} status={result.status_code}"
+            f" versions={versions}"
+        )
+        assert attempts == min(3, failures + 1)
+        if failures == 3:
+            safe(result, 503, "synthetic failure")
+            assert versions == [1, 2]
+            assert client.get(path).json() == before
+        else:
+            assert result.status_code == 200
+            assert versions == [1, 2, 3]
+            assert client.get(path).json()["state"] == "paused"
+    finally:
+        with db.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER gate_failure ON experiment_audit")
+            conn.exec_driver_sql("DROP FUNCTION gate_failure()")
+            conn.exec_driver_sql("DROP SEQUENCE gate_attempt")
+
+
+def test_key_cli(client: TestClient, db: Engine) -> None:
+    seed(client)
+
+    def run(*args: str, status: int = 0) -> str:
+        result = subprocess.run(
+            [sys.executable, "scripts/api_keys.py", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                **os.environ,
+                "EXP_DATABASE_URL": db.url.render_as_string(hide_password=False),
+            },
+        )
+        assert result.returncode == status
+        if not status:
+            assert not result.stderr
+        return result.stdout
+
+    keys = [json.loads(run("issue", scope)) for scope in ("ingest", "admin")]
+    body = {"unit_id": PRIVATE, "experiments": ["ranking-v1"]}
+    for entry in keys:
+        assert set(entry) == {"id", "scope", "token"}
+        headers = {"Authorization": "Bearer " + entry["token"]}
+        response = client.post(PATH, headers=headers, json=body)
+        if entry["scope"] == "ingest":
+            assert response.status_code == 200
+        else:
+            safe(response, 403, entry["token"])
+            assert client.get(BASE, headers=headers).status_code == 200
+        with db.connect() as conn:
+            stored = conn.exec_driver_sql(
+                "SELECT key_hash FROM api_keys WHERE id = %s", (entry["id"],)
+            ).scalar_one()
+        assert stored == digest(entry["token"])
+        assert json.loads(run("revoke", entry["id"]))["revoked"] is True
+        safe(client.post(PATH, headers=headers, json=body), 401, entry["token"])
+        assert not run("revoke", entry["id"], status=1)
+    assert not run("revoke", str(uuid4()), status=1)
+    assert not run("issue", "other", status=2)
+    data = json.loads(run("list"))
+    assert len(data) == 3
+    for row in data:
+        assert set(row) == {"id", "scope", "created_at", "revoked_at"}
+        assert datetime.fromisoformat(row["created_at"]).tzinfo
+        if row["id"] in {entry["id"] for entry in keys}:
+            assert datetime.fromisoformat(row["revoked_at"]).tzinfo
+    assert client.get(BASE).status_code == 200

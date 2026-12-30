@@ -28,10 +28,19 @@ uv run --no-sync python scripts/bootstrap_admin.py
 uv run --no-sync uvicorn exp_platform.main:create_app --factory --host 127.0.0.1
 ```
 
-Only the first admin is provisioned by the CLI. Ingest keys require separate
-offline provisioning; the tests insert a digest for an ephemeral test key.
-There is no key-management endpoint. The API accepts Bearer credentials.
-See [API.md](API.md) sections 1–3 for payloads. The assignment route does
+Use the offline key CLI only from a trusted host with database access.
+The issue command prints the new token once. Keep its output private.
+List exposes IDs, scopes and dates, never token material. Revoke takes
+a UUID from the list, not a token. Revocation leaves the audit actor intact.
+
+```sh
+uv run --no-sync python scripts/api_keys.py issue ingest
+uv run --no-sync python scripts/api_keys.py list
+uv run --no-sync python scripts/api_keys.py revoke --help
+```
+
+The same issue command accepts admin. There is no HTTP key-management route.
+The API accepts Bearer credentials. See [API.md](API.md) sections 1–3 for payloads. The assignment route does
 not write exposures. A missing experiment fails the entire batch.
 
 The concurrency tests synchronize on distinct database connections at the
