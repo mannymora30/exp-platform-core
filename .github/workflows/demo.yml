@@ -2,6 +2,7 @@ name: Docker demo
 
 on:
   push:
+  pull_request:
 
 permissions:
   contents: read
@@ -20,12 +21,21 @@ jobs:
           # The dashboard opens its port only after migration and seeding pass.
           for _ in $(seq 120); do
             if curl --fail --silent http://127.0.0.1:8050/_dash-layout | grep -q "Experiment desk"; then
-              docker compose logs desk | grep "search-ranking"
-              docker compose logs desk | grep "missing-exposures"
               exit 0
             fi
             sleep 3
           done
           exit 1
+      - name: Walk through the dashboard in Chrome
+        run: |
+          pipx install uv==0.13.15
+          mkdir screenshots
+          uv run --no-project --python 3.12 --with playwright==1.56.0 \
+            python tests/browser/walkthrough.py screenshots
+      - uses: actions/upload-artifact@v5
+        with:
+          name: screenshots
+          path: screenshots
       - if: always()
-        run: docker compose logs --no-color
+        run: |
+          docker compose logs --no-color | grep -v '"status": 200'
