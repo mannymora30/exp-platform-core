@@ -22,24 +22,24 @@ def test_retry_whole_transaction(client: TestClient, db: Engine, failures: int) 
     before = client.get(path).json()
     # A sequence survives transaction rollback; an audit insert does not.
     with db.begin() as conn:
-        conn.exec_driver_sql("CREATE SEQUENCE gate_attempt")
+        conn.exec_driver_sql("CREATE SEQUENCE forced_attempt")
         conn.exec_driver_sql(f"""
-            CREATE FUNCTION gate_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE FUNCTION forced_failure() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-              IF nextval('gate_attempt') <= {failures} THEN
+              IF nextval('forced_attempt') <= {failures} THEN
                 RAISE EXCEPTION 'synthetic failure' USING ERRCODE = '40P01';
               END IF;
               RETURN NEW;
             END $$""")
         conn.exec_driver_sql(
-            "CREATE TRIGGER gate_failure AFTER INSERT ON experiment_audit "
-            "FOR EACH ROW EXECUTE FUNCTION gate_failure()"
+            "CREATE TRIGGER forced_failure AFTER INSERT ON experiment_audit "
+            "FOR EACH ROW EXECUTE FUNCTION forced_failure()"
         )
     try:
         result = client.post(path + "/pause", json={"version": 2})
         with db.connect() as conn:
             attempts = conn.exec_driver_sql(
-                "SELECT last_value FROM gate_attempt"
+                "SELECT last_value FROM forced_attempt"
             ).scalar_one()
             versions = (
                 conn.exec_driver_sql(
@@ -63,9 +63,9 @@ def test_retry_whole_transaction(client: TestClient, db: Engine, failures: int) 
             assert client.get(path).json()["state"] == "paused"
     finally:
         with db.begin() as conn:
-            conn.exec_driver_sql("DROP TRIGGER gate_failure ON experiment_audit")
-            conn.exec_driver_sql("DROP FUNCTION gate_failure()")
-            conn.exec_driver_sql("DROP SEQUENCE gate_attempt")
+            conn.exec_driver_sql("DROP TRIGGER forced_failure ON experiment_audit")
+            conn.exec_driver_sql("DROP FUNCTION forced_failure()")
+            conn.exec_driver_sql("DROP SEQUENCE forced_attempt")
 
 
 def test_key_cli(client: TestClient, db: Engine) -> None:
@@ -142,13 +142,13 @@ def test_storage_error_mapping(
     seed(client)
     with db.begin() as conn:
         conn.exec_driver_sql(f"""
-            CREATE FUNCTION gate_error() RETURNS trigger LANGUAGE plpgsql AS $$
+            CREATE FUNCTION forced_error() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
               RAISE EXCEPTION 'private-parameter' USING ERRCODE = '{state}';
             END $$""")
         conn.exec_driver_sql(
-            "CREATE TRIGGER gate_error AFTER INSERT ON experiment_audit "
-            "FOR EACH ROW EXECUTE FUNCTION gate_error()"
+            "CREATE TRIGGER forced_error AFTER INSERT ON experiment_audit "
+            "FOR EACH ROW EXECUTE FUNCTION forced_error()"
         )
     try:
         result = client.post(BASE + "/ranking-v1/start", json={"version": 1})
@@ -160,8 +160,8 @@ def test_storage_error_mapping(
             assert "private-parameter" not in caplog.text
     finally:
         with db.begin() as conn:
-            conn.exec_driver_sql("DROP TRIGGER gate_error ON experiment_audit")
-            conn.exec_driver_sql("DROP FUNCTION gate_error()")
+            conn.exec_driver_sql("DROP TRIGGER forced_error ON experiment_audit")
+            conn.exec_driver_sql("DROP FUNCTION forced_error()")
 
 
 def test_pool_timeout(db: Engine, admin: dict[str, str]) -> None:
