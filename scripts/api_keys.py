@@ -21,6 +21,7 @@ def main() -> int:
     try:
         engine = database()
         try:
+            result: object
             if args.action == "issue":
                 id_, token = issue(engine, args.scope)
                 result = {"id": str(id_), "scope": args.scope, "token": token}
