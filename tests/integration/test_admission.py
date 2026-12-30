@@ -1,4 +1,8 @@
 import json
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from time import monotonic
 from uuid import UUID
 
 import pytest
@@ -7,6 +11,7 @@ from sqlalchemy import Engine
 from test_events import EXP, PATH, item, start
 
 from exp_platform import operations as ops
+from exp_platform.api.admission import MAX_WAITING
 from exp_platform.db.keys import digest, inventory, revoke
 from exp_platform.main import Boundary
 
@@ -18,6 +23,20 @@ def boundary(client: TestClient) -> Boundary:
     while not isinstance(layer, Boundary):
         layer = layer.app
     return layer
+
+
+@contextmanager
+def batches_full(client: TestClient) -> Iterator[None]:
+    """Take both batch slots on the application's own event loop."""
+    slots, portal = boundary(client).admission.batches, client.portal
+    assert portal is not None
+    for _ in range(2):
+        portal.call(slots.acquire)
+    try:
+        yield
+    finally:
+        for _ in range(2):
+            portal.call(slots.release)
 
 
 def shed(reason: str) -> float:
@@ -34,9 +53,8 @@ def test_busy_batches_keep_their_route(
 ) -> None:
     start(client)
     assert client.post(EXP, json={"items": [item()]}, headers=ingest).is_success
-    slots = boundary(client).admission
     before = shed("batch_slots")
-    with slots.batches, slots.batches:
+    with batches_full(client):
         caplog.clear()
         busy = client.post(EXP, json={"items": [item()]}, headers=ingest)
         assert busy.status_code == 503
@@ -56,9 +74,8 @@ def test_bad_keys_never_reach_the_batch_slots(
     client: TestClient, ingest: dict[str, str], admin: dict[str, str]
 ) -> None:
     start(client)
-    slots = boundary(client).admission
     body = {"items": [item()]}
-    with slots.batches, slots.batches:
+    with batches_full(client):
         # With every slot taken, only a request that needed one would see 503.
         assert client.post(EXP, json=body, headers=BAD).status_code == 401
         assert client.post(EXP, json=body, headers=admin).status_code == 403
@@ -94,3 +111,38 @@ def test_a_proven_key_is_still_revoked_at_once(
     assert revoke(db, UUID(key))
     assert client.post(EXP, json=body, headers=ingest).status_code == 401
     assert proof not in proven
+
+
+def test_a_batch_waits_briefly_for_a_slot(
+    client: TestClient, ingest: dict[str, str]
+) -> None:
+    start(client)
+    body = {"items": [item()]}
+    assert client.post(EXP, json=body, headers=ingest).is_success
+    admission = boundary(client).admission
+    before = shed("batch_slots")
+    with ThreadPoolExecutor(1) as pool:
+        with batches_full(client):
+            waiting = pool.submit(client.post, EXP, json=body, headers=ingest)
+            deadline = monotonic() + 5
+            while not admission._waiting and not waiting.done():
+                assert monotonic() < deadline
+        assert waiting.result().json()["duplicate"] == 1
+    assert shed("batch_slots") == before and admission._waiting == 0
+
+
+def test_only_a_bounded_number_of_batches_may_wait(
+    client: TestClient, ingest: dict[str, str]
+) -> None:
+    start(client)
+    body = {"items": [item()]}
+    assert client.post(EXP, json=body, headers=ingest).is_success
+    admission = boundary(client).admission
+    before = shed("batch_slots")
+    admission._waiting = MAX_WAITING
+    try:
+        # Both slots are free, so only the queue limit can refuse this.
+        assert client.post(EXP, json=body, headers=ingest).status_code == 503
+    finally:
+        admission._waiting = 0
+    assert shed("batch_slots") == before + 1

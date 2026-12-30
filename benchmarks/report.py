@@ -13,11 +13,14 @@ from exp_platform.db.results import report_data
 
 
 def measure(engine: Engine, runs: int, plan: bool) -> None:
+    settings: set[str] = set()
     seen: list[tuple[str, Any]] = []
 
     def capture(conn: Any, cursor: Any, sql: str, params: Any, *rest: Any) -> None:
         if "FROM exposures x" in sql:
             seen.append((sql, params))
+        elif sql.startswith("SET LOCAL"):
+            settings.add(sql)
 
     event.listen(engine, "before_cursor_execute", capture)
     times = []
@@ -36,8 +39,9 @@ def measure(engine: Engine, runs: int, plan: bool) -> None:
     )
     if plan:
         sql, params = seen[0]
-        with engine.connect() as conn:
-            conn.exec_driver_sql("SET statement_timeout = 0")
+        with engine.begin() as conn:
+            for setting in settings:
+                conn.exec_driver_sql(setting)
             for (line,) in conn.exec_driver_sql(
                 "EXPLAIN (ANALYZE, BUFFERS) " + sql, params
             ):

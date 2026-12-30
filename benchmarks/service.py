@@ -182,7 +182,7 @@ def main() -> None:
     parser.add_argument("--seconds", type=int, default=10)
     args = parser.parse_args()
     rates = [100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000]
-    batch_rates = [5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160]
+    batch_rates = [5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200]
     with throwaway() as engine:
         describe(engine)
         fill(engine, args.exposures)

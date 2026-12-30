@@ -1,5 +1,6 @@
 """Decide whether a batch may enter before it can occupy a worker thread."""
 
+import asyncio
 from collections.abc import Callable
 from threading import BoundedSemaphore
 
@@ -14,6 +15,9 @@ from exp_platform.api.errors import database_error, response
 from exp_platform.db.keys import authenticate, digest
 
 BATCHES = frozenset({"/v1/exposures:batch", "/v1/conversions:batch"})
+# A waiting batch holds its body (1 MiB at most) and a socket, but no thread.
+MAX_WAITING = 32
+MAX_WAIT_SECONDS = 0.25
 
 
 class Admission:
@@ -26,7 +30,8 @@ class Admission:
 
     def __init__(self, clock: Callable[[], float]) -> None:
         self.clock = clock
-        self.batches = BoundedSemaphore(2)
+        self.batches = asyncio.BoundedSemaphore(2)
+        self._waiting = 0
         self.lookups = BoundedSemaphore(2)
         self._proven: dict[bytes, float] = {}
 
@@ -60,8 +65,16 @@ class Admission:
             if found[1] != "ingest":
                 return response(request, 403, "wrong-scope")
             self._proven[proof] = self.clock() + 60
-        if not self.batches.acquire(blocking=False):
+        if self._waiting >= MAX_WAITING:
             return self._shed(request, "batch_slots")
+        self._waiting += 1
+        try:
+            async with asyncio.timeout(MAX_WAIT_SECONDS):
+                await self.batches.acquire()
+        except TimeoutError:
+            return self._shed(request, "batch_slots")
+        finally:
+            self._waiting -= 1
         return None
 
     def forget(self, request: Request) -> None:
