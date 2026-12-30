@@ -6,7 +6,6 @@ who bought nothing?
 
 This is a portfolio design, not a deployed service. The [schema](schema.sql),
 [HTTP examples](API.md) and [file plan](FILE_TREE.md) are the review surface.
-The earlier fixed-split demo is separate. There is no migration from it.
 
 ## 1. One service, one database
 
@@ -102,16 +101,38 @@ accepted and valid non-inserts as duplicates. A repeated UUID within a batch
 has one winner, the first valid occurrence. Treat the UUID as the identity,
 not the payload. There is no cross-kind uniqueness constraint.
 
+Validate text before binding: reject NUL, invalid UTF-8 and unpaired
+surrogates per item. Preserve item boundaries when decoding invalid UTF-8
+inside a string; reject the affected item, not the batch. Only broken
+envelope structure is a request error. Check the nonnegative bigint range
+before casting amounts. Keep original error indices. Sort valid inserts
+by UUID in the actual INSERT source, breaking ties by input position. This
+orders competing unique-index locks. On SQLSTATE 40P01 roll back and retry
+the entire transaction with fresh reads and bounded backoff (at most three
+attempts total). Never carry counts across attempts. Exhaustion returns 503.
+Phase 3 must race the same batch in opposite orders on separate connections,
+checking one stored copy per UUID and accurate counts. Force a deadlock
+separately to verify retry and exhaustion; sorting alone may hide that path.
+
 Use a database statement timestamp for receipt. Compare client times to
 that same timestamp, rejecting timestamps more than five minutes ahead.
 Validate with database time in the insertion statement so a boundary case
 cannot abort a whole batch. Store offset-aware times as timestamptz; send UTC.
 Keep late events and use occurrence time for attribution. Flag observed
 variants that differ from the recomputed variant, including unknown labels.
-Recompute from the frozen layer and variant mapping, not the current pause
-state. A null expected variant means no valid mapping. Do not drop mismatches
-silently. Accept events during pauses. After stop, accept delayed events
-that occurred by the stop time; a stopped report can still change.
+Recompute using the frozen layer and variant mapping and current traffic,
+ignoring pause and stop for this check. A unit outside the layer or current
+traffic gets a null expected variant, so the generated column flags it.
+Traffic only increases: outside the current gate means never eligible.
+Inside it does not prove eligibility before a ramp. Keep mismatches.
+
+Reject exposures earlier than started_at minus five minutes. During pauses
+accept events. After stop, accept exposures through stopped_at and conversions
+through stopped_at plus attribution_seconds, inclusive. A stopped report can
+still change. The individual first-exposure window still controls attribution.
+Use the authoritative experiment row and stabilize it against concurrent
+lifecycle changes, locking multiple parents in ascending ID order. These
+cross-table eligibility checks belong to Phase 3, not the standalone DDL.
 
 **Alternative and cost.** A background task or memory queue could lose an
 acknowledged event on restart. Commit before responding. A database round
@@ -147,9 +168,16 @@ purchases removes the people who bought nothing and inflates conversion.
    two-proportion z-test and an unpooled 95% interval for the difference.
    For revenue use Welch's t-test and its 95% interval. Use independent-arm
    delta-method intervals for relative lift. Return null and a reason for
-   a zero or near-zero control mean. Proposed thresholds are 1e-9 for a
-   rate and 0.01 minor units for revenue. Insufficient sample sizes, zero
-   standard errors and nonfinite results get explicit reasons, never NaN.
+   a zero or poorly estimated control mean. Require at least ten conversions
+   and ten nonconversions in each arm for the z-test and its interval.
+   Require at least 25 control conversions for relative conversion lift.
+   For relative revenue lift require a positive control mean greater than
+   five times its standard error. These gates are provisional: 25 rare
+   successes imply roughly 20% relative sampling error, as does a mean
+   five standard errors from zero. Neither guarantees coverage. Suppress
+   only the relative estimate when its gate alone fails. Insufficient
+   samples, degenerate comparison variance and nonfinite results get
+   explicit reasons, never NaN.
    Apply Holm correction within each metric across treatment comparisons.
 5. Run a chi-square goodness-of-fit check against configured weights. Report
    insufficient data if any expected count is below five. Flag p < 0.001 as
@@ -168,6 +196,11 @@ permits it, but not relative lift.
 continuous monitoring. Consider a maturity cutoff and a separately approved
 sequential design. Validate against raw SciPy fixtures, seeded A/A and
 planted-effect simulations, and deliberately broken and healthy splits.
+In Phase 4, simulate known effects across rare and common rates, unequal
+arm sizes and zero-heavy, skewed revenue. Sweep both sides of each gate.
+Report coverage among emitted 95% intervals, Monte Carlo uncertainty and
+the fraction suppressed, by scenario. Revise gates if coverage is poor;
+do not claim nominal coverage from the thresholds alone.
 
 ## 6. Operations and access
 
@@ -177,8 +210,18 @@ process and diagnose errors without putting identifiers in telemetry.
 **Choice.** Cache assignment configurations per process for five seconds
 using a monotonic clock. Read the authoritative configuration for writes.
 A pause can take up to five seconds to apply everywhere. Invalidate local
-entries after commit. A short-lived stale entry can serve the old variant
-during a handoff; see the approval question below.
+entries after commit. A stopped range can be reused immediately. The
+database prevents simultaneous active reservations, not stale assignments
+served by another process or held by a client. A five-second drain would
+not bound client retention. Document this limitation and encourage clients
+to reassign rather than caching decisions indefinitely.
+
+Phase 3 plans an offline scripts/bootstrap_admin.py command. Under an
+exclusive bootstrap lock, refuse if an admin key already exists, generate
+one high-entropy key, commit only its digest, then print the key once to
+a trusted terminal. No endpoint, logs or plaintext recovery. If delivery
+fails after commit, use a separate privileged revocation and rotation
+procedure rather than issuing a second first key.
 
 Store only digests of high-entropy API keys. Check revocation and scope,
 then use an in-process token bucket per key. Limits are per instance, not
@@ -198,19 +241,31 @@ not correctness of every query.
 pause. Measure cache lag and test readiness with the database unavailable.
 Keep administrative and runtime database grants separate.
 
-## Decisions for owner review
+## 7. Retention and erasure
 
-- **Layer handoff:** the database prevents overlapping active ranges, but a
-  stale assignment cache can still serve a recently stopped configuration.
-  To keep mutual exclusion at serving time, reserve a five-second drain
-  interval before reusing an overlapping stopped range. Serialize start and
-  stop in the same layer. This is a proposed operational policy, not a
-  change to the exclusion constraint.
-- **Replay identity:** one UUID namespace per event type, matching the two
-  event tables. A global constraint across both types would require another
-  registry or a different table design.
-- **Reporting choices:** inclusive attribution cutoff, one planned size
-  across eligible units, per-metric Holm correction, and the proposed
-  near-zero thresholds above. The two arms in the example are not a limit.
-- **Next phase:** assignment, tooling and CI only. No API implementation,
-  migrations, dashboard or load claims in this blueprint.
+**Context.** Unit IDs can identify people. Append-only triggers currently
+block even legitimate erasure. No purge path exists in the blueprint.
+
+**Choice.** Before using real data, define a retention schedule covering
+attribution, retry and reporting windows. Design a separately authorized
+maintenance path for verified erasure requests and scheduled expiry. Use
+a restricted maintenance role and a narrowly scoped deletion routine with
+an explicit trigger exception, not a global trigger disable. Delete matching
+exposures and conversions together, invalidate derived reports, and verify
+the removal. Keep only non-identifying counts, authority and time in the
+audit. Gate replays of erased events, expire backups on schedule and
+reapply pending erasures before restoring access. Test the restore path.
+The runtime role must never be able to invoke the exception.
+
+**Alternative and cost.** Keeping everything preserves reproducibility but
+retains identifiers indefinitely. Deletion changes historical results and
+can reopen UUID deduplication; define a bounded replay policy before purge.
+
+**Revisit when** retention obligations or retry horizons change. Until a
+tested process exists, use synthetic data only.
+
+## Approved decisions
+
+UUIDs are unique per event type. Attribution includes both endpoints.
+Planned size is a single total across eligible units. Holm runs per metric.
+No drain interval. The statistical gates require Phase 4 validation.

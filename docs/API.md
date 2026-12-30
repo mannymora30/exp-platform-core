@@ -144,7 +144,7 @@ layer, then traffic. A null variant always carries a reason.
 POST /v1/assignments
 Content-Type: application/json
 
-{"unit_id":"visitor-17","experiments":["ranking-v1","checkout-v1"]}
+{"unit_id":"visitor-11","experiments":["ranking-v1","checkout-v1"]}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -156,7 +156,11 @@ Content-Type: application/json
 ```
 
 The other reasons are `not_in_layer_range` and `not_in_traffic`. No assignment
-creates an exposure. The example is an independent running-state scenario.
+creates an exposure. This example uses ranking-v1 at running version 3
+and a separate paused checkout-v1 at version 4. With the salts in section 1,
+visitor-11 has layer, traffic and variant buckets (3104, 818, 6021); it
+qualifies for new. Visitor-119 has (3451, 169, 3987) and qualifies for control.
+Visitor-17 has (12, 9033, 8045) and returns not_in_traffic at 3000 bps.
 
 ## 4. Ingest events
 
@@ -166,15 +170,25 @@ index. A successful response accounts for every item and is sent after commit.
 An unknown or mismatched observed variant is retained if syntactically valid.
 Mismatch counts apply only to newly accepted rows. Retry with the original UUID
 and payload. UUID uniqueness is global within each event kind.
+Process valid items in ascending event_id order, preserving original error
+indices. On SQLSTATE 40P01, roll back and retry the whole transaction at
+most twice. Return 503 without success counts if retries are exhausted.
+
+Reject an item containing NUL, invalid UTF-8 (including unpaired Unicode
+surrogates), or an amount outside 0–9223372036854775807. Use stable reasons
+invalid_text or invalid_amount. Invalid items do not block valid siblings.
+Only a malformed envelope whose item boundaries cannot be recovered fails
+as a request. A unit outside the layer or current traffic has no expected
+variant: store the exposure and count it as a mismatch.
 
 ```http
 POST /v1/exposures:batch
 Content-Type: application/json
 
 {"items":[
-  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-17","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
-  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-17","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
-  {"event_id":"00000000-0000-4000-8000-000000000012","experiment":"ranking-v1","unit_id":"visitor-18","variant":"control","occurred_at":"2026-01-02T12:06:00Z"}
+  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-11","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
+  {"event_id":"00000000-0000-4000-8000-000000000011","experiment":"ranking-v1","unit_id":"visitor-11","variant":"new","occurred_at":"2026-01-02T11:00:00Z"},
+  {"event_id":"00000000-0000-4000-8000-000000000012","experiment":"ranking-v1","unit_id":"visitor-119","variant":"control","occurred_at":"2026-01-02T12:06:00Z"}
 ]}
 
 HTTP/1.1 200 OK
@@ -184,7 +198,8 @@ Content-Type: application/json
  "errors":[{"index":2,"reason":"future_timestamp"}]}
 ```
 
-The example assumes a server receipt time of 12:00 UTC. A timestamp exactly
+Assume ranking-v1 started at 10:00 UTC on January 2 and the server
+received both batches at 12:00 UTC. A timestamp exactly
 five minutes ahead is allowed. Use server receipt time, not the client clock.
 
 ```http
@@ -192,7 +207,7 @@ POST /v1/conversions:batch
 Content-Type: application/json
 
 {"items":[{"event_id":"00000000-0000-4000-8000-000000000021","experiment":"ranking-v1",
- "unit_id":"visitor-17","amount_minor":2599,"currency":"USD","occurred_at":"2026-01-02T11:30:00Z"}]}
+ "unit_id":"visitor-11","amount_minor":2599,"currency":"USD","occurred_at":"2026-01-02T11:30:00Z"}]}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -202,8 +217,11 @@ Content-Type: application/json
 
 Amounts are nonnegative integer minor units. Wrong currency, missing fields,
 unknown experiments and draft experiments are item-level rejections.
-Paused experiments accept events. Stopped experiments accept late arrivals
-whose occurrence time is no later than the stop time.
+Paused experiments accept events. Reject exposures before started_at minus
+five minutes (before_start). At stop, use inclusive occurrence cutoffs:
+stopped_at for exposures and stopped_at + attribution_seconds for conversions.
+Reject later items as after_cutoff. Receipt may be later; attribution still
+requires a qualifying first exposure and its own inclusive window.
 
 ## 5. Inspect results
 
@@ -233,7 +251,11 @@ Content-Type: application/json
 The example is a separate two-user fixture. Each comparison is against control.
 Rates and relative lifts are fractions, intervals are two-element arrays,
 and money means retain minor-unit precision. An undefined relative lift also
-has a `relative_reason`. Failed SRM sets `trustworthy:false` and adds
+has a `relative_reason` when the absolute comparison is available. Suppress
+relative lift for fewer than 25 control conversions or a control revenue
+mean at or below five control standard errors. A zero baseline is always
+undefined. The z-test needs at least ten conversions and ten nonconversions
+in each arm. These are provisional Phase 4 simulation targets. Failed SRM sets `trustworthy:false` and adds
 `sample_ratio_mismatch` before any effect estimates are displayed.
 
 ## 6. Operational endpoints and errors
