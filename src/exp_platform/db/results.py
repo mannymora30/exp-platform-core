@@ -46,6 +46,9 @@ def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]
     # psycopg prepares a statement after five uses. PostgreSQL may then switch to
     # a generic plan, which cannot see how many rows this experiment has.
     conn.exec_driver_sql("SET LOCAL plan_cache_mode = force_custom_plan")
+    # Index order already groups the events. Without this the planner sorts every
+    # unit again to form a handful of groups, because it cannot estimate them.
+    conn.exec_driver_sql("SET LOCAL enable_sort = off")
     events = 0
     for row in conn.execute(
         QUERY,

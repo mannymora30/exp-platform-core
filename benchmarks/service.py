@@ -159,7 +159,8 @@ def serve(engine: Engine, app: str) -> Iterator[Bench]:
     )
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", app, "--factory", "--port", str(port)]
-        + ["--no-access-log", "--log-level", "warning"],
+        # Low rates leave connections idle for longer than the default 5 seconds.
+        + ["--no-access-log", "--log-level", "warning", "--timeout-keep-alive", "120"],
         env=env,
         stderr=subprocess.DEVNULL,
     )
