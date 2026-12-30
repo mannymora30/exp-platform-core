@@ -50,7 +50,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", "tests", "scripts", "migrations", "dashboard"]
+files = ["src", "tests", "scripts", "migrations", "dashboard", "benchmarks"]
 
 [tool.setuptools.package-data]
 exp_platform = ["db/sql/*.sql"]

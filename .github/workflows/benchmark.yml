@@ -1,0 +1,54 @@
+name: Benchmarks
+
+# Timings need a quiet machine and several minutes, so they are not a merge check.
+on:
+  workflow_dispatch:
+  push:
+    branches: [benchmark]
+
+permissions:
+  contents: read
+
+env:
+  EXP_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/postgres
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services: &database
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+          --shm-size 1g
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
+      - name: Current query
+        run: uv run --no-sync python -m benchmarks.report 1 5 10 --plan
+      - name: Query before the rewrite
+        run: |
+          git worktree add ../before 60f8f3071eaebef95b04d0833b0fddacbae50f5d
+          cp -r benchmarks ../before/benchmarks
+          cd ../before
+          PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.report 1 5 --plan --runs 3
+
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services: *database
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
+      - run: uv run --no-sync python -m benchmarks.service
