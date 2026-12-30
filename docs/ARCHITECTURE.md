@@ -1,11 +1,12 @@
-# Experiment platform · architecture draft
+# Architecture
 
 **Review question:** Can the same shopper return tomorrow, see the same
 variant, and have a delayed purchase counted once without losing everyone
 who bought nothing?
 
-This is a portfolio design, not a deployed service. The [migration](../migrations/versions/0001_initial.py),
-[HTTP examples](API.md) and [file plan](FILE_TREE.md) are the review surface.
+This is a portfolio project, not a deployed service. See also the
+[schema](../migrations/versions/0001_initial.py), the [HTTP contract](API.md) and
+the [measurements](PERFORMANCE.md).
 
 ## 1. One service, one database
 
@@ -131,9 +132,9 @@ by UUID in the actual INSERT source, breaking ties by input position. This
 orders competing unique-index locks. On SQLSTATE 40P01 roll back and retry
 the entire transaction with fresh reads and bounded backoff (at most three
 attempts total). Never carry counts across attempts. Exhaustion returns 503.
-Phase 3 must race the same batch in opposite orders on separate connections,
-checking one stored copy per UUID and accurate counts. Force a deadlock
-separately to verify retry and exhaustion; sorting alone may hide that path.
+Tests race the same batch in opposite orders on separate connections and check
+one stored copy per UUID and accurate counts. A forced deadlock covers retry and
+exhaustion separately, because sorting alone would hide that path.
 
 Use a database statement timestamp for receipt. Compare client times to
 that same timestamp, rejecting timestamps more than five minutes ahead.
@@ -222,7 +223,52 @@ sequential design. Validate against raw SciPy fixtures, seeded A/A and
 planted-effect simulations, and deliberately broken and healthy splits.
 See [simulation evidence](STATISTICS.md) for conditional coverage and caveats.
 
-## 6. Operations and access
+### How the report is read
+
+**Context.** The first version sorted every event. It took 32.0 s for five million
+exposures, more than three times its own 10 second limit.
+
+**Choice.** Both event indexes start with (experiment, unit), so the query
+reads the two tables in unit order and merges them. Two settings apply to that
+transaction only. `plan_cache_mode = force_custom_plan` stops PostgreSQL from
+switching to a generic plan after five uses, which nearly doubled the time.
+`enable_sort = off` keeps the planner on the index order, because it cannot
+estimate how few groups remain at the end.
+
+**Alternatives.** Byte-order unit IDs saved about 12%, too little to justify
+rebuilding both indexes. More `work_mem` did not help. A per-user summary table
+would be faster still, but every exposure would then update a row, and events
+near a stop would need correcting after the fact.
+
+**Cost.** Time still grows with the number of events. See the
+[supported size](PERFORMANCE.md).
+
+**Revisit when** a real experiment passes that size. Then maintain the summary
+table in the ingestion transaction and check it against the same oracle test.
+
+## 6. Admission control
+
+**Context.** Pausing an experiment is the emergency stop. It must work while
+ingestion is overloaded or under attack. Synchronous routes share about 40
+worker threads, so batches that wait inside a route can use up all of them.
+
+**Choice.** Decide in ASGI middleware, before a thread is used. Two batches run
+at once per process. Up to 32 more wait at most 250 ms on the event loop, which
+costs memory but no thread. Everything else gets 503 with Retry-After. A key
+that was valid in the last minute goes straight to that queue. Any other key
+first needs one of two lookup slots, so a flood of invalid keys competes only
+with itself. This memory picks a queue and never grants access: the route still
+checks every key in PostgreSQL.
+
+**Alternative and cost.** A semaphore in the route was the first version and
+starved pauses. Refusing instantly was the second, and it turned away batches
+while the process was mostly idle. Limits are per process, and a brand new key can
+be refused once during a flood.
+
+**Revisit when** a gateway in front of the service can authenticate and limit
+clients.
+
+## 7. Operations and access
 
 **Context.** Operators must distinguish an unavailable database from a dead
 process and diagnose errors without putting identifiers in telemetry.
@@ -238,7 +284,7 @@ served by another process or held by a client. A five-second drain would
 not bound client retention. Document this limitation and encourage clients
 to reassign rather than caching decisions indefinitely.
 
-Phase 2 includes an offline scripts/bootstrap_admin.py command. Under an
+The first key comes from the offline scripts/bootstrap_admin.py command. Under an
 exclusive bootstrap lock (SHARE ROW EXCLUSIVE on api_keys), refuse if an
 admin key already exists, even a revoked one. Generate
 one high-entropy key, commit only its digest, then print the key once to
@@ -246,6 +292,11 @@ a trusted terminal. No endpoint, logs or plaintext recovery. The script
 writes to stdout; the operator must keep it off shared consoles and CI. If delivery
 fails after commit, use a separate privileged revocation and rotation
 procedure rather than issuing a second first key.
+
+Every request checks its key in PostgreSQL, so a revoked key stops at once.
+Caching keys for five seconds would raise assignment throughput from 500 to
+1,500 requests a second on the benchmark machine. Immediate revocation was
+judged worth more than that.
 
 Store only digests of high-entropy API keys. Check revocation and scope,
 then use an in-process token bucket per key. Limits are per instance, not
@@ -265,10 +316,10 @@ not correctness of every query.
 pause. Measure cache lag and test readiness with the database unavailable.
 Keep administrative and runtime database grants separate.
 
-## 7. Retention and erasure
+## 8. Retention and erasure
 
 **Context.** Unit IDs can identify people. Append-only triggers currently
-block even legitimate erasure. No purge path exists in the blueprint.
+block even legitimate erasure. No purge path exists.
 
 **Choice.** Before using real data, define a retention schedule covering
 attribution, retry and reporting windows. Design a separately authorized

@@ -15,7 +15,7 @@ Use only synthetic data. The scripts never print the generated API keys.
 
 If Docker is unavailable, use a fresh disposable PostgreSQL 16 database,
 set EXP_DATABASE_URL to its postgresql+psycopg URL and run
-`uv sync --locked --extra dev` followed by `uv run python -m dashboard.demo`.
+`uv sync --locked --extra demo` followed by `uv run python -m dashboard.demo`.
 The launcher migrates and issues keys. The dashboard and seed use HTTP
 for every experiment operation. Seeding performs 1,800 assignment requests
 and can take a minute. The example uses the Dash development server.
@@ -37,3 +37,7 @@ and can take a minute. The example uses the Dash development server.
    Sparse revenue remains a warning even when quality checks pass.
 
 [Healthy example](healthy.png) · [Broken example](broken.png)
+
+CI repeats this walkthrough in Chrome on every push. With the demo running, do the
+same yourself with `mkdir -p shots` and
+`uv run --with playwright==1.56.0 python tests/browser/walkthrough.py shots`.

@@ -1,0 +1,294 @@
+commit 14bec03 (current query) and 60f8f30 (before), same GitHub-hosted runner
+
+$ uv run python -m benchmarks.report 1 5 10 --plan
+cpu: 2 x AMD EPYC 9V74 80-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+exposures 1,000,000 units 500,000 median 1.11s runs [1.21, 1.1, 1.09, 1.13, 1.23, 1.11, 1.1, 1.1]
+    HashAggregate  (cost=134646.61..134650.61 rows=200 width=185) (actual time=1265.084..1265.088 rows=2 loops=1)
+      Group Key: bool_or(((min(x.observed_variant) <> max(x.observed_variant)))), min((min(x.observed_variant)))
+      Batches: 1  Memory Usage: 40kB
+      Buffers: shared hit=14124
+      ->  GroupAggregate  (cost=0.85..134638.11 rows=200 width=108) (actual time=12.047..1119.736 rows=500000 loops=1)
+            Group Key: x.unit_id
+            Buffers: shared hit=14124
+            ->  Merge Left Join  (cost=0.85..124463.59 rows=508601 width=76) (actual time=12.032..798.690 rows=504705 loops=1)
+                  Merge Cond: (x.unit_id = c.unit_id)
+                  Join Filter: ((c.occurred_at >= (min(x.occurred_at))) AND (c.occurred_at <= ((min(x.occurred_at)) + '00:02:00'::interval)))
+                  Rows Removed by Join Filter: 81148
+                  Buffers: shared hit=14124
+                  ->  GroupAggregate  (cost=0.43..95240.94 rows=508601 width=68) (actual time=12.004..514.405 rows=500000 loops=1)
+                        Group Key: x.unit_id
+                        Buffers: shared hit=12771
+                        ->  Index Only Scan using exposures_first_idx on exposures x  (cost=0.43..73886.43 rows=999800 width=26) (actual time=11.988..169.
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at >= ('2026-12-30 23:39:39.678914+00'::timestamp with time zone
+                              Heap Fetches: 0
+                              Buffers: shared hit=12771
+                  ->  Materialize  (cost=0.42..8827.24 rows=149985 width=27) (actual time=0.018..53.846 rows=150000 loops=1)
+                        Buffers: shared hit=1353
+                        ->  Index Only Scan using conversions_attribution_idx on conversions c  (cost=0.42..8452.27 rows=149985 width=27) (actual time=0.0
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at <= ('infinity'::timestamp with time zone + '00:02:00'::interva
+                              Heap Fetches: 0
+                              Buffers: shared hit=1353
+    Planning:
+      Buffers: shared hit=1
+    Planning Time: 0.297 ms
+    JIT:
+      Functions: 21
+      Options: Inlining false, Optimization false, Expressions true, Deforming true
+      Timing: Generation 1.585 ms, Inlining 0.000 ms, Optimization 0.353 ms, Emission 11.655 ms, Total 13.592 ms
+    Execution Time: 1266.798 ms
+cpu: 2 x AMD EPYC 9V74 80-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+exposures 5,000,000 units 2,500,000 median 5.86s runs [6.07, 5.88, 5.84, 5.89, 5.83, 5.85, 6.05, 5.81]
+    HashAggregate  (cost=661808.10..661812.10 rows=200 width=185) (actual time=6596.937..6596.941 rows=2 loops=1)
+      Group Key: bool_or(((min(x.observed_variant) <> max(x.observed_variant)))), min((min(x.observed_variant)))
+      Batches: 1  Memory Usage: 40kB
+      Buffers: shared hit=3465506 read=70848
+      ->  GroupAggregate  (cost=0.99..661799.60 rows=200 width=109) (actual time=187.542..5968.920 rows=2500000 loops=1)
+            Group Key: x.unit_id
+            Buffers: shared hit=3465506 read=70848
+            ->  Merge Left Join  (cost=0.99..614931.40 rows=2343285 width=77) (actual time=187.527..4556.385 rows=2523454 loops=1)
+                  Merge Cond: (x.unit_id = c.unit_id)
+                  Join Filter: ((c.occurred_at >= (min(x.occurred_at))) AND (c.occurred_at <= ((min(x.occurred_at)) + '00:02:00'::interval)))
+                  Rows Removed by Join Filter: 405663
+                  Buffers: shared hit=3465506 read=70848
+                  ->  GroupAggregate  (cost=0.56..473592.62 rows=2343285 width=69) (actual time=187.487..3137.501 rows=2500000 loops=1)
+                        Group Key: x.unit_id
+                        Buffers: shared hit=3465505 read=63829
+                        ->  Index Only Scan using exposures_first_idx on exposures x  (cost=0.56..369314.16 rows=4999160 width=27) (actual time=187.464..1
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at >= ('2026-12-30 23:40:16.077194+00'::timestamp with time zone
+                              Heap Fetches: 0
+                              Buffers: shared hit=3465505 read=63829
+                  ->  Materialize  (cost=0.43..45130.49 rows=749925 width=28) (actual time=0.027..275.831 rows=750000 loops=1)
+                        Buffers: shared hit=1 read=7019
+                        ->  Index Only Scan using conversions_attribution_idx on conversions c  (cost=0.43..43255.68 rows=749925 width=28) (actual time=0.
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at <= ('infinity'::timestamp with time zone + '00:02:00'::interva
+                              Heap Fetches: 0
+                              Buffers: shared hit=1 read=7019
+    Planning:
+      Buffers: shared read=1
+    Planning Time: 0.403 ms
+    JIT:
+      Functions: 21
+      Options: Inlining true, Optimization true, Expressions true, Deforming true
+      Timing: Generation 2.122 ms, Inlining 16.060 ms, Optimization 90.724 ms, Emission 80.667 ms, Total 189.573 ms
+    Execution Time: 6599.221 ms
+cpu: 2 x AMD EPYC 9V74 80-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+exposures 10,000,000 units 5,000,000 median 11.70s runs [11.94, 11.57, 11.75, 11.7, 11.65, 11.66, 11.7, 11.83]
+    HashAggregate  (cost=1334252.39..1334256.39 rows=200 width=185) (actual time=12996.850..12996.854 rows=2 loops=1)
+      Group Key: bool_or(((min(x.observed_variant) <> max(x.observed_variant)))), min((min(x.observed_variant)))
+      Batches: 1  Memory Usage: 40kB
+      Buffers: shared hit=7724387 read=141574
+      ->  GroupAggregate  (cost=0.99..1334243.89 rows=200 width=109) (actual time=188.956..11766.457 rows=5000000 loops=1)
+            Group Key: x.unit_id
+            Buffers: shared hit=7724387 read=141574
+            ->  Merge Left Join  (cost=0.99..1236418.82 rows=4891128 width=77) (actual time=188.940..9012.597 rows=5046934 loops=1)
+                  Merge Cond: (x.unit_id = c.unit_id)
+                  Join Filter: ((c.occurred_at >= (min(x.occurred_at))) AND (c.occurred_at <= ((min(x.occurred_at)) + '00:02:00'::interval)))
+                  Rows Removed by Join Filter: 812046
+                  Buffers: shared hit=7724387 read=141574
+                  ->  GroupAggregate  (cost=0.56..949220.24 rows=4891128 width=69) (actual time=188.886..6203.657 rows=5000000 loops=1)
+                        Group Key: x.unit_id
+                        Buffers: shared hit=7724386 read=127533
+                        ->  Index Only Scan using exposures_first_idx on exposures x  (cost=0.56..738111.71 rows=9997962 width=27) (actual time=188.862..3
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at >= ('2026-12-30 23:43:28.187174+00'::timestamp with time zone
+                              Heap Fetches: 0
+                              Buffers: shared hit=7724386 read=127533
+                  ->  Materialize  (cost=0.43..90276.56 rows=1499850 width=28) (actual time=0.041..554.351 rows=1500000 loops=1)
+                        Buffers: shared hit=1 read=14041
+                        ->  Index Only Scan using conversions_attribution_idx on conversions c  (cost=0.43..86526.93 rows=1499850 width=28) (actual time=0
+                              Index Cond: ((experiment_id = '1'::smallint) AND (occurred_at <= ('infinity'::timestamp with time zone + '00:02:00'::interva
+                              Heap Fetches: 0
+                              Buffers: shared hit=1 read=14041
+    Planning:
+      Buffers: shared read=1
+    Planning Time: 0.409 ms
+    JIT:
+      Functions: 21
+      Options: Inlining true, Optimization true, Expressions true, Deforming true
+      Timing: Generation 1.960 ms, Inlining 16.864 ms, Optimization 91.069 ms, Emission 80.913 ms, Total 190.806 ms
+    Execution Time: 12998.984 ms
+
+$ python -m benchmarks.report 1 5 --plan --runs 3    # with the old source
+cpu: 2 x AMD EPYC 9V74 80-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+exposures 1,000,000 units 500,000 median 6.32s runs [6.32, 6.31, 6.38]
+    Sort  (cost=67928.18..67928.19 rows=5 width=212) (actual time=6783.975..6783.989 rows=2 loops=1)
+      Sort Key: v."position"
+      Sort Method: quicksort  Memory: 25kB
+      Buffers: shared hit=1580811, temp read=24155 written=24186
+      CTE config
+        ->  Index Scan using experiments_key_unique on experiments  (cost=0.15..8.17 rows=1 width=40) (actual time=0.014..0.018 rows=1 loops=1)
+              Index Cond: (experiment_key = 'bench'::text)
+              Buffers: shared hit=2
+      CTE classified
+        ->  Hash Left Join  (cost=53958.95..58756.50 rows=112222 width=76) (actual time=1700.828..2266.958 rows=500000 loops=1)
+              Hash Cond: ((e_2.id = v_1.experiment_id) AND ((min(x.observed_variant)) = v_1.variant_key))
+              Buffers: shared hit=11824, temp read=16520 written=16540
+              ->  Nested Loop  (cost=53922.20..58130.54 rows=112222 width=83) (actual time=1700.789..2155.350 rows=500000 loops=1)
+                    Buffers: shared hit=11823, temp read=16520 written=16540
+                    ->  CTE Scan on config e_2  (cost=0.00..0.02 rows=1 width=8) (actual time=0.015..0.016 rows=1 loops=1)
+                          Buffers: shared hit=2
+                    ->  GroupAggregate  (cost=53922.20..57008.30 rows=112222 width=75) (actual time=1700.771..2108.080 rows=500000 loops=1)
+                          Group Key: x.unit_id
+                          Buffers: shared hit=11821, temp read=16520 written=16540
+                          ->  Sort  (cost=53922.20..54202.75 rows=112222 width=25) (actual time=1700.755..1787.968 rows=1000000 loops=1)
+                                Sort Key: x.unit_id, x.observed_variant
+                                Sort Method: external sort  Disk: 44096kB
+                                Buffers: shared hit=11821, temp read=16520 written=16540
+                                ->  Nested Loop  (cost=0.00..41821.02 rows=112222 width=25) (actual time=0.008..226.082 rows=1000000 loops=1)
+                                      Join Filter: (((e_3.stopped_at IS NULL) OR (x.occurred_at <= e_3.stopped_at)) AND (e_3.id = x.experiment_id) AND (x.
+                                      Buffers: shared hit=11821
+                                      ->  CTE Scan on config e_3  (cost=0.00..0.02 rows=1 width=24) (actual time=0.000..0.007 rows=1 loops=1)
+                                      ->  Seq Scan on exposures x  (cost=0.00..21821.00 rows=1000000 width=33) (actual time=0.005..62.493 rows=1000000 loo
+                                            Buffers: shared hit=11821
+              ->  Hash  (cost=20.70..20.70 rows=1070 width=40) (actual time=0.022..0.023 rows=2 loops=1)
+                    Buckets: 2048  Batches: 1  Memory Usage: 17kB
+                    Buffers: shared hit=1
+                    ->  Seq Scan on variants v_1  (cost=0.00..20.70 rows=1070 width=40) (actual time=0.017..0.018 rows=2 loops=1)
+                          Buffers: shared hit=1
+      ->  Merge Left Join  (cost=9138.36..9163.45 rows=5 width=212) (actual time=6494.931..6783.973 rows=2 loops=1)
+            Merge Cond: (v.variant_key = h.arm)
+            Buffers: shared hit=1580811, temp read=24155 written=24186
+            ->  Sort  (cost=4221.14..4221.15 rows=5 width=124) (actual time=2500.750..2500.755 rows=2 loops=1)
+                  Sort Key: v.variant_key
+                  Sort Method: quicksort  Memory: 25kB
+                  Buffers: shared hit=11826, temp read=16520 written=20629
+                  ->  Nested Loop  (cost=4212.52..4221.08 rows=5 width=124) (actual time=2500.741..2500.746 rows=2 loops=1)
+                        Buffers: shared hit=11826, temp read=16520 written=20629
+                        ->  Nested Loop  (cost=4208.33..4208.37 rows=1 width=96) (actual time=2500.712..2500.714 rows=1 loops=1)
+                              Buffers: shared hit=11824, temp read=16520 written=20629
+                              ->  Aggregate  (cost=4208.33..4208.34 rows=1 width=88) (actual time=2500.709..2500.710 rows=1 loops=1)
+                                    Buffers: shared hit=11824, temp read=16520 written=20629
+                                    ->  CTE Scan on classified  (cost=0.00..2244.44 rows=112222 width=25) (actual time=1700.830..2431.441 rows=500000 loop
+                                          Buffers: shared hit=11824, temp read=16520 written=20629
+                              ->  CTE Scan on config e  (cost=0.00..0.02 rows=1 width=8) (actual time=0.000..0.001 rows=1 loops=1)
+                        ->  Bitmap Heap Scan on variants v  (cost=4.19..12.66 rows=5 width=44) (actual time=0.020..0.021 rows=2 loops=1)
+                              Recheck Cond: (experiment_id = e.id)
+                              Heap Blocks: exact=1
+                              Buffers: shared hit=2
+                              ->  Bitmap Index Scan on variants_experiment_id_position_key  (cost=0.00..4.19 rows=5 width=0) (actual time=0.013..0.013 row
+                                    Index Cond: (experiment_id = e.id)
+                                    Buffers: shared hit=1
+            ->  GroupAggregate  (cost=4917.22..4939.74 rows=200 width=120) (actual time=3994.173..4283.204 rows=2 loops=1)
+                  Group Key: h.arm
+                  Buffers: shared hit=1568985, temp read=7635 written=3557
+                  ->  GroupAggregate  (cost=4917.22..4929.09 rows=278 width=125) (actual time=3706.593..4180.082 rows=500000 loops=1)
+                        Group Key: h.arm, h.unit_id, h.first_seen, e_1.span
+                        Buffers: shared hit=1568985, temp read=7635 written=3557
+                        ->  Sort  (cost=4917.22..4917.92 rows=281 width=112) (actual time=3706.576..3902.327 rows=504636 loops=1)
+                              Sort Key: h.arm, h.unit_id, h.first_seen, e_1.span
+                              Sort Method: external merge  Disk: 28360kB
+                              Buffers: shared hit=1568985, temp read=7635 written=3557
+                              ->  Nested Loop Left Join  (cost=0.42..4905.79 rows=281 width=112) (actual time=0.036..2199.815 rows=504636 loops=1)
+                                    Buffers: shared hit=1568985, temp read=4090 written=1
+                                    ->  Nested Loop  (cost=0.00..2527.82 rows=281 width=104) (actual time=0.015..134.453 rows=500000 loops=1)
+                                          Buffers: temp read=4090 written=1
+                                          ->  CTE Scan on config e_1  (cost=0.00..0.02 rows=1 width=32) (actual time=0.000..0.001 rows=1 loops=1)
+                                          ->  CTE Scan on classified h  (cost=0.00..2524.99 rows=281 width=72) (actual time=0.013..86.946 rows=500000 loop
+                                                Filter: ((NOT unknown_arm) AND (variants_seen = 1))
+                                                Buffers: temp read=4090 written=1
+                                    ->  Index Scan using conversions_attribution_idx on conversions c  (cost=0.42..8.45 rows=1 width=51) (actual time=0.00
+                                          Index Cond: ((experiment_id = e_1.id) AND (unit_id = h.unit_id) AND (occurred_at >= h.first_seen) AND (occurred_
+                                          Filter: ((e_1.stopped_at IS NULL) OR (occurred_at <= (e_1.stopped_at + e_1.span)))
+                                          Buffers: shared hit=1568985
+    Planning:
+      Buffers: shared hit=1
+    Planning Time: 0.629 ms
+    Execution Time: 6799.046 ms
+cpu: 2 x AMD EPYC 9V74 80-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+exposures 5,000,000 units 2,500,000 median 31.95s runs [31.98, 31.93, 31.95]
+    Sort  (cost=345887.75..345887.76 rows=5 width=212) (actual time=34356.462..34356.477 rows=2 loops=1)
+      Sort Key: v."position"
+      Sort Method: quicksort  Memory: 25kB
+      Buffers: shared hit=7840902 read=61651, temp read=139860 written=140025
+      CTE config
+        ->  Index Scan using experiments_key_unique on experiments  (cost=0.15..8.17 rows=1 width=40) (actual time=27.733..27.738 rows=1 loops=1)
+              Index Cond: (experiment_key = 'bench'::text)
+              Buffers: shared read=2
+      CTE classified
+        ->  Hash Left Join  (cost=276144.03..300130.91 rows=561092 width=77) (actual time=7122.874..9900.118 rows=2500000 loops=1)
+              Hash Cond: ((e_2.id = v_1.experiment_id) AND ((min(x.observed_variant)) = v_1.variant_key))
+              Buffers: shared hit=1 read=59110, temp read=82571 written=82675
+              ->  Nested Loop  (cost=276107.28..297148.25 rows=561092 width=84) (actual time=7122.820..9346.920 rows=2500000 loops=1)
+                    Buffers: shared read=59110, temp read=82571 written=82675
+                    ->  CTE Scan on config e_2  (cost=0.00..0.02 rows=1 width=8) (actual time=27.735..27.736 rows=1 loops=1)
+                          Buffers: shared read=2
+                    ->  GroupAggregate  (cost=276107.28..291537.31 rows=561092 width=76) (actual time=7095.078..9102.980 rows=2500000 loops=1)
+                          Group Key: x.unit_id
+                          Buffers: shared read=59108, temp read=82571 written=82675
+                          ->  Sort  (cost=276107.28..277510.01 rows=561092 width=27) (actual time=7095.027..7523.333 rows=5000000 loops=1)
+                                Sort Key: x.unit_id, x.observed_variant
+                                Sort Method: external sort  Disk: 220216kB
+                                Buffers: shared read=59108, temp read=82571 written=82675
+                                ->  Nested Loop  (cost=0.00..209102.95 rows=561092 width=27) (actual time=0.027..1210.885 rows=5000000 loops=1)
+                                      Join Filter: (((e_3.stopped_at IS NULL) OR (x.occurred_at <= e_3.stopped_at)) AND (e_3.id = x.experiment_id) AND (x.
+                                      Buffers: shared read=59108
+                                      ->  CTE Scan on config e_3  (cost=0.00..0.02 rows=1 width=24) (actual time=0.000..0.007 rows=1 loops=1)
+                                      ->  Seq Scan on exposures x  (cost=0.00..109106.31 rows=4999831 width=35) (actual time=0.017..451.979 rows=5000000 l
+                                            Buffers: shared read=59108
+              ->  Hash  (cost=20.70..20.70 rows=1070 width=40) (actual time=0.028..0.029 rows=2 loops=1)
+                    Buckets: 2048  Batches: 1  Memory Usage: 17kB
+                    Buffers: shared hit=1
+                    ->  Seq Scan on variants v_1  (cost=0.00..20.70 rows=1070 width=40) (actual time=0.018..0.020 rows=2 loops=1)
+                          Buffers: shared hit=1
+      ->  Merge Left Join  (cost=45645.63..45748.61 rows=5 width=212) (actual time=33057.154..34356.459 rows=2 loops=1)
+            Merge Cond: (v.variant_key = h.arm)
+            Buffers: shared hit=7840902 read=61651, temp read=139860 written=140025
+            ->  Sort  (cost=21053.77..21053.78 rows=5 width=124) (actual time=11015.558..11015.563 rows=2 loops=1)
+                  Sort Key: v.variant_key
+                  Sort Method: quicksort  Memory: 25kB
+                  Buffers: shared hit=2 read=59111, temp read=82571 written=103121
+                  ->  Nested Loop  (cost=21045.15..21053.71 rows=5 width=124) (actual time=11015.548..11015.553 rows=2 loops=1)
+                        Buffers: shared hit=2 read=59111, temp read=82571 written=103121
+                        ->  Nested Loop  (cost=21040.96..21040.99 rows=1 width=96) (actual time=11015.507..11015.510 rows=1 loops=1)
+                              Buffers: shared hit=1 read=59110, temp read=82571 written=103121
+                              ->  Aggregate  (cost=21040.96..21040.97 rows=1 width=88) (actual time=11015.501..11015.502 rows=1 loops=1)
+                                    Buffers: shared hit=1 read=59110, temp read=82571 written=103121
+                                    ->  CTE Scan on classified  (cost=0.00..11221.84 rows=561092 width=25) (actual time=7122.877..10733.190 rows=2500000 l
+                                          Buffers: shared hit=1 read=59110, temp read=82571 written=103121
+                              ->  CTE Scan on config e  (cost=0.00..0.02 rows=1 width=8) (actual time=0.001..0.001 rows=1 loops=1)
+                        ->  Bitmap Heap Scan on variants v  (cost=4.19..12.66 rows=5 width=44) (actual time=0.030..0.031 rows=2 loops=1)
+                              Recheck Cond: (experiment_id = e.id)
+                              Heap Blocks: exact=1
+                              Buffers: shared hit=1 read=1
+                              ->  Bitmap Index Scan on variants_experiment_id_position_key  (cost=0.00..4.19 rows=5 width=0) (actual time=0.020..0.020 row
+                                    Index Cond: (experiment_id = e.id)
+                                    Buffers: shared read=1
+            ->  GroupAggregate  (cost=24591.86..24692.27 rows=200 width=120) (actual time=22041.581..23340.873 rows=2 loops=1)
+                  Group Key: h.arm
+                  Buffers: shared hit=7840900 read=2540, temp read=57289 written=36904
+                  ->  GroupAggregate  (cost=24591.86..24651.13 rows=1387 width=125) (actual time=20760.674..22873.026 rows=2500000 loops=1)
+                        Group Key: h.arm, h.unit_id, h.first_seen, e_1.span
+                        Buffers: shared hit=7840900 read=2540, temp read=57289 written=36904
+                        ->  Sort  (cost=24591.86..24595.37 rows=1403 width=112) (actual time=20760.624..21659.847 rows=2523423 loops=1)
+                              Sort Key: h.arm, h.unit_id, h.first_seen, e_1.span
+                              Sort Method: external merge  Disk: 147384kB
+                              Buffers: shared hit=7840900 read=2540, temp read=57289 written=36904
+                              ->  Nested Loop Left Join  (cost=0.43..24518.52 rows=1403 width=112) (actual time=0.055..12060.316 rows=2523423 loops=1)
+                                    Buffers: shared hit=7840900 read=2540, temp read=20447 written=1
+                                    ->  Nested Loop  (cost=0.00..12638.62 rows=1403 width=104) (actual time=0.023..626.929 rows=2500000 loops=1)
+                                          Buffers: temp read=20447 written=1
+                                          ->  CTE Scan on config e_1  (cost=0.00..0.02 rows=1 width=32) (actual time=0.000..0.001 rows=1 loops=1)
+                                          ->  CTE Scan on classified h  (cost=0.00..12624.57 rows=1403 width=72) (actual time=0.019..409.004 rows=2500000
+                                                Filter: ((NOT unknown_arm) AND (variants_seen = 1))
+                                                Buffers: temp read=20447 written=1
+                                    ->  Index Scan using conversions_attribution_idx on conversions c  (cost=0.43..8.46 rows=1 width=52) (actual time=0.00
+                                          Index Cond: ((experiment_id = e_1.id) AND (unit_id = h.unit_id) AND (occurred_at >= h.first_seen) AND (occurred_
+                                          Filter: ((e_1.stopped_at IS NULL) OR (occurred_at <= (e_1.stopped_at + e_1.span)))
+                                          Buffers: shared hit=7840900 read=2540
+    Planning:
+      Buffers: shared read=1
+    Planning Time: 0.955 ms
+    JIT:
+      Functions: 64
+      Options: Inlining false, Optimization false, Expressions true, Deforming true
+      Timing: Generation 4.814 ms, Inlining 0.000 ms, Optimization 1.285 ms, Emission 26.588 ms, Total 32.687 ms
+    Execution Time: 34430.159 ms

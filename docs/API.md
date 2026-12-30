@@ -1,6 +1,6 @@
-# HTTP contract · review draft
+# HTTP contract
 
-Sections 1–6 are implemented. Operational endpoints are outside OpenAPI.
+Operational endpoints are outside OpenAPI.
 The live schema is at /openapi.json and the interactive reference at /docs.
 Examples are illustrative, not captured responses. JSON is UTF-8. All IDs
 are synthetic. The service issues a request ID on every response. Use a
@@ -388,5 +388,11 @@ valid occurrence of an event UUID wins within a batch. A replay is
 validated again against current lifecycle cutoffs, so a previously
 accepted item outside a newly applied stop cutoff can be rejected.
 No counts are returned for a transaction that fails to commit.
-The timeout-specific handling for 55P03 and 57014 belongs with the
-operational timeouts in Gate D.
+
+### Which 503 is it?
+
+| `type` ends with | Meaning | What to do |
+|---|---|---|
+| `ingest-busy` | The process is at its batch limit. Nothing was stored. | Wait for `Retry-After`, add jitter, resend the same event IDs. |
+| `report-timeout` | This report passed the 10 second statement limit. | Do not retry in a loop. See [the supported size](PERFORMANCE.md). |
+| `storage-unavailable` | PostgreSQL is unreachable, out of connections or waited too long for a lock. | Retry with backoff. Check `/readyz`. |
