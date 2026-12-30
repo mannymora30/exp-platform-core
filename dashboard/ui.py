@@ -238,7 +238,10 @@ def dashboard(api: httpx.Client) -> Dash:
                         html.Button(a.title(), id=a)
                         for a in ("refresh", "start", "pause", "stop")
                     ],
-                    dcc.Input(id="pct", type="number", value=50, min=1, max=100),
+                    html.Div(
+                        dcc.Input(id="pct", type="number", value=50, min=1, max=100),
+                        style={"width": "132px"},
+                    ),
                     html.Span("%"),
                     html.Button("Ramp", id="ramp"),
                 ],
