@@ -8,8 +8,6 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "alembic==1.17.2",
-    "dash==4.5.2",
-    "httpx==0.28.1",
     "prometheus-client==0.27.0",
     "fastapi==0.121.3",
     "psycopg[binary]==3.2.13",
@@ -20,7 +18,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+demo = [
+    "dash==4.5.2",
+    "httpx==0.28.1",
+]
 dev = [
+    "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pytest==8.4.2",
     "hypothesis==6.142.4",
