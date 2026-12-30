@@ -88,10 +88,14 @@ exclusion constraint detects overlapping reservations even when starts race.
 Map exclusion violations to 409 using SQLSTATE 23P01 and the constraint
 name. A real concurrent-start test exposed a GiST deadlock: two transactions
 could wait on each other before either reported overlap. Take a PostgreSQL
-FOR NO KEY UPDATE lock on the layer before starting a new reservation.
-This serializes starts within one layer, including disjoint ranges, but
-does not serialize unrelated layers. The constraint remains authoritative.
-Resume keeps an existing reservation. Stopped experiments release their ranges
+FOR NO KEY UPDATE lock on the layer before the experiment row on first
+start and every subsequent change, including pause, resume, stop and ramp.
+Pause and resume keep the range but rewrite the GiST entry. The regression
+test races those changes against an overlapping start. A deadlock (40P01)
+rolls back the entire transaction; retry at most twice, rereading the
+version and configuration. Other failures are not retried. This serializes
+even disjoint changes in one layer, not changes in unrelated layers. The
+exclusion constraint remains authoritative. Stopped experiments release their ranges
 and cannot restart. Configuration is frozen after first start; only state
 and increasing traffic can change. The first variant is control. Ordered
 positive integer weights must total 10,000. Drafts must be complete at

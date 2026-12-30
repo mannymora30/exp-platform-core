@@ -3,8 +3,10 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
+from psycopg.errors import DeadlockDetected
 from sqlalchemy import Connection, Engine, RowMapping, func, select
 from sqlalchemy.dialects.postgresql import Range, aggregate_order_by
+from sqlalchemy.exc import DBAPIError
 
 from exp_platform.db.tables import audit, experiments, layers, metrics, variants
 from exp_platform.domain.assignment import Experiment, State, Variant
@@ -212,40 +214,56 @@ def change(
     actor: UUID,
     modification: Command | dict[str, Any],
 ) -> Record:
-    with engine.begin() as conn:
-        current = read(conn, key)
-        if current.version != version:
-            raise Conflict("version-conflict", current.version)
-        state = current.config.state
-        if isinstance(modification, dict):
-            action = edit_action(state, current.config.traffic_bps, modification)
-            values = _parent(conn, modification)
-        else:
-            target, action = transition(state, modification)
-            values = {"state": target}
-            if action == "start":
-                # Concurrent GiST inserts can deadlock before reporting overlap.
-                # Serialize new reservations per layer, not across the service.
-                conn.execute(
-                    select(layers.c.id)
-                    .where(layers.c.layer_key == current.layer)
-                    .with_for_update(key_share=True)
-                ).scalar_one()
-                values["started_at"] = func.clock_timestamp()
-            elif action == "stop":
-                values["stopped_at"] = func.clock_timestamp()
+    for attempt in range(3):
+        try:
+            with engine.begin() as conn:
+                return _change(conn, key, version, actor, modification)
+        except DBAPIError as exc:
+            if not isinstance(exc.orig, DeadlockDetected) or attempt == 2:
+                raise
+    raise AssertionError("unreachable retry limit")
 
-        statement = (
-            experiments.update()
-            .where(
-                experiments.c.experiment_key == key, experiments.c.version == version
-            )
-            .values(**values, version=version + 1)
-            .returning(experiments.c.id)
-        )
-        id_ = conn.scalar(statement)
-        if id_ is None:
-            raise Conflict("version-conflict", read(conn, key).version)
-        if isinstance(modification, dict):
-            _children(conn, id_, modification)
-        return _record_change(conn, id_, key, actor, action)
+
+def _change(
+    conn: Connection,
+    key: str,
+    version: int,
+    actor: UUID,
+    modification: Command | dict[str, Any],
+) -> Record:
+    current = read(conn, key)
+    if current.version != version:
+        raise Conflict("version-conflict", current.version)
+    state = current.config.state
+    if isinstance(modification, dict):
+        action = edit_action(state, current.config.traffic_bps, modification)
+        values = _parent(conn, modification)
+    else:
+        target, action = transition(state, modification)
+        values = {"state": target}
+        if action == "start":
+            values["started_at"] = func.clock_timestamp()
+        elif action == "stop":
+            values["stopped_at"] = func.clock_timestamp()
+
+    # Rewriting an existing reservation can also contend on the GiST index.
+    # Never acquire an experiment row before its layer.
+    if state != "draft" or action == "start":
+        conn.execute(
+            select(layers.c.id)
+            .where(layers.c.layer_key == current.layer)
+            .with_for_update(key_share=True)
+        ).scalar_one()
+
+    statement = (
+        experiments.update()
+        .where(experiments.c.experiment_key == key, experiments.c.version == version)
+        .values(**values, version=version + 1)
+        .returning(experiments.c.id)
+    )
+    id_ = conn.scalar(statement)
+    if id_ is None:
+        raise Conflict("version-conflict", read(conn, key).version)
+    if isinstance(modification, dict):
+        _children(conn, id_, modification)
+    return _record_change(conn, id_, key, actor, action)
