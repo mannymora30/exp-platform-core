@@ -86,8 +86,7 @@ def upgrade() -> None:
             snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
             PRIMARY KEY (experiment_id, version)
         );
-        -- The final version must have an audit entry by commit, not before each
-            statement.
+        -- Check the audit entry at commit, after child rows have been written.
         ALTER TABLE experiments ADD CONSTRAINT current_version_audited
             FOREIGN KEY (id, version) REFERENCES experiment_audit(experiment_id,
                 version)
@@ -129,8 +128,7 @@ def upgrade() -> None:
             occurred_at)
             INCLUDE (amount_minor);
 
-        -- A layer is shared by experiments. Rotating its salt would move existing
-            units.
+        -- Rotating a layer salt would move existing units.
         CREATE FUNCTION reject_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             RAISE EXCEPTION 'immutable row in %', TG_TABLE_NAME USING ERRCODE = '23514',
