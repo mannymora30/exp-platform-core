@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: experiment_demo
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d experiment_demo"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  desk:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      EXP_DATABASE_URL: postgresql+psycopg://postgres@db/experiment_demo
+    ports:
+      - "127.0.0.1:8050:8050"
+    networks: [private, default]
+networks:
+  private:
+    internal: true

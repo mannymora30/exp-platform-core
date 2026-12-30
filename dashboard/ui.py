@@ -1,0 +1,329 @@
+"""Local operator console. Only the callback's HTTP client holds credentials."""
+
+import re
+from typing import Any
+from uuid import uuid4
+
+import httpx
+from dash import Dash, Input, Output, State, ctx, dcc, html
+
+Row = dict[str, Any]
+SLUG = re.compile("[a-z][a-z0-9_-]{0,63}")
+
+
+def create(api: httpx.Client, key: str, traffic: int = 1000) -> None:
+    if not SLUG.fullmatch(key):
+        raise ValueError("Use a lowercase key beginning with a letter.")
+    layer = "layer-" + uuid4().hex
+    api.post("/v1/layers", json={"key": layer, "salt": uuid4().hex}).raise_for_status()
+    api.post(
+        "/v1/experiments",
+        json={
+            "key": key,
+            "layer": layer,
+            "salt": "split-" + key,
+            "bucket_range": {"start": 0, "end_exclusive": 10000},
+            "traffic_bps": traffic,
+            "variants": [
+                {"key": "control", "weight_bps": 5000},
+                {"key": "new", "weight_bps": 5000},
+            ],
+            "metrics": ["conversion_rate", "revenue_per_user"],
+            "planned_sample_size": 1500,
+            "attribution_seconds": 30,
+            "currency": "USD",
+        },
+    ).raise_for_status()
+
+
+def change(
+    api: httpx.Client, key: str, action: str, version: int, percent: int
+) -> None:
+    if not SLUG.fullmatch(key) or action not in ("start", "pause", "ramp", "stop"):
+        raise ValueError("Choose a valid experiment and action.")
+    path = "/v1/experiments/" + key
+    if action == "ramp":
+        if not isinstance(percent, int) or not 1 <= percent <= 100:
+            raise ValueError("Enter a whole traffic percentage from 1 to 100.")
+        api.patch(
+            path, json={"version": version, "traffic_bps": percent * 100}
+        ).raise_for_status()
+    else:
+        api.post(path + "/" + action, json={"version": version}).raise_for_status()
+
+
+def fmt(x: float | None, rate: bool = True) -> str:
+    if x is None:
+        return "—"
+    return f"{x:.2%}" if rate else f"{x / 100:,.2f}"
+
+
+def interval(pair: list[float] | None, rate: bool = True) -> str:
+    return " to ".join(fmt(x, rate) for x in pair) if pair else "Insufficient data"
+
+
+def quality(data: Row) -> tuple[str, str]:
+    if not data["trustworthy"]:
+        return "Untrustworthy", "bad"
+    if data["srm"]["status"] == "insufficient_data":
+        return "Awaiting data", "wait"
+    return "Checks passed", "good"
+
+
+def progress(data: Row, state: str) -> str:
+    if data["preliminary"]:
+        return "Preliminary"
+    if data["open_windows"]:
+        return "Windows open"
+    return "Finished" if state == "stopped" else "Target reached"
+
+
+def render(d: Row, state: str, traffic: int) -> Any:
+    label, color = quality(d)
+    check = d["srm"]
+    p = check["p_value"]
+    ratio = "Pending" if p is None else f"{check['status'].upper()} · p = {p:.3g}"
+    cards = []
+    for m in d["metrics"]:
+        rate = m["key"] == "conversion_rate"
+        cards.append(
+            html.Section(
+                [
+                    html.H3(
+                        "Conversion rate"
+                        if rate
+                        else "Revenue per user · " + d["currency"]
+                    ),
+                    html.Table(
+                        [
+                            html.Thead(
+                                html.Tr(
+                                    [
+                                        html.Th(s)
+                                        for s in (
+                                            "Variant",
+                                            "Users",
+                                            "Mean",
+                                            "95% interval",
+                                        )
+                                    ]
+                                )
+                            ),
+                            html.Tbody(
+                                [
+                                    html.Tr(
+                                        [
+                                            html.Td(a["key"]),
+                                            html.Td(f"{a['n']:,}"),
+                                            html.Td(fmt(a["mean"], rate)),
+                                            html.Td(interval(a["ci"], rate)),
+                                        ]
+                                    )
+                                    for a in m["arms"]
+                                ]
+                            ),
+                        ]
+                    ),
+                    *[
+                        html.Div(
+                            [
+                                html.Strong(
+                                    ("Untrustworthy · " if color == "bad" else "")
+                                    + c["treatment"]
+                                    + " vs control"
+                                ),
+                                html.P(
+                                    "Relative lift   "
+                                    + fmt(c["relative_lift"])
+                                    + "   ·   95% CI   "
+                                    + interval(c["relative_ci"])
+                                ),
+                                html.Small(
+                                    "Difference   "
+                                    + fmt(c["difference"], rate)
+                                    + "   ·   95% CI   "
+                                    + interval(c["absolute_ci"], rate)
+                                ),
+                                html.P(
+                                    "Holm p   "
+                                    + (
+                                        f"{c['adjusted_p_value']:.4g}"
+                                        if c["adjusted_p_value"] is not None
+                                        else "—"
+                                    )
+                                ),
+                                html.Small(
+                                    (c["reason"] or c["relative_reason"] or "").replace(
+                                        "_", " "
+                                    )
+                                ),
+                            ],
+                            className="effect " + color,
+                        )
+                        for c in m["comparisons"]
+                    ],
+                ]
+            )
+        )
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Section(
+                        [
+                            html.Small("DATA QUALITY"),
+                            html.H2(label),
+                            html.Span("Sample ratio · " + ratio),
+                        ],
+                        className=color,
+                    ),
+                    html.Section(
+                        [
+                            html.Small("EXPERIMENT STATUS"),
+                            html.H2(progress(d, state)),
+                            html.Span(f"{state.title()} · {traffic / 100:g}% traffic"),
+                        ]
+                    ),
+                    html.Section(
+                        [
+                            html.Small("ELIGIBLE USERS"),
+                            html.H2(
+                                f"{d['eligible_units']:,}/{d['planned_sample_size']:,}"
+                            ),
+                            html.Span(f"{d['open_windows']:,} open windows"),
+                        ]
+                    ),
+                ],
+                className="grid",
+            ),
+            html.P(
+                "   •   ".join(
+                    "Few buyers — revenue intervals may be too narrow"
+                    if w == "few_buyers_revenue_interval"
+                    else w.replace("_", " ")
+                    for w in d["warnings"]
+                ),
+                className="note",
+            ),
+            html.Div(cards, className="metrics"),
+            html.P(f"Snapshot {d['as_of']}   ·   Version {d['version']} · Major units"),
+        ]
+    )
+
+
+def dashboard(api: httpx.Client) -> Dash:
+    app = Dash(__name__, title="Experiment desk", update_title="Loading…")
+    app.layout = html.Main(
+        [
+            html.Header(
+                [
+                    html.Div(
+                        [
+                            html.Small("EXPERIMENTS    /    LOCAL SANDBOX"),
+                            html.H1("Experiment desk"),
+                        ]
+                    ),
+                    html.Div(
+                        [
+                            dcc.Input(id="name", placeholder="new-experiment"),
+                            html.Button("Create draft", id="create"),
+                        ]
+                    ),
+                ]
+            ),
+            html.Div(
+                [
+                    dcc.Dropdown(id="pick", clearable=False, style={"width": "245px"}),
+                    *[
+                        html.Button(a.title(), id=a)
+                        for a in ("refresh", "start", "pause", "stop")
+                    ],
+                    dcc.Input(id="pct", type="number", value=50, min=1, max=100),
+                    html.Span("%"),
+                    html.Button("Ramp", id="ramp"),
+                ],
+                className="bar",
+            ),
+            dcc.Store(id="version"),
+            html.Div(id="message", role="status"),
+            dcc.Loading(html.Div(id="body"), type="circle"),
+            html.Footer(
+                "Synthetic traffic   /   Fixed horizon   /   First arm is control"
+            ),
+        ]
+    )
+
+    @app.callback(
+        Output("body", "children"),
+        Output("version", "data"),
+        Output("message", "children"),
+        Output("pick", "options"),
+        Output("pick", "value"),
+        Input("pick", "value"),
+        *[
+            Input(a, "n_clicks")
+            for a in ("create", "refresh", "start", "pause", "stop", "ramp")
+        ],
+        State("name", "value"),
+        State("pct", "value"),
+        State("version", "data"),
+    )
+    def update(key: str | None, *args: Any) -> tuple[Any, ...]:
+        name, percent, previous = args[-3:]
+        action = ctx.triggered_id
+        choices: list[str] = []
+        try:
+            if action == "create":
+                create(api, name or "")
+                key = name
+            elif action in ("start", "pause", "stop", "ramp"):
+                if not previous or key != previous["key"] or not key:
+                    raise ValueError("Refresh the experiment first.")
+                change(api, key, action, previous["version"], percent)
+            cursor = None
+            while True:
+                page = (
+                    api.get(
+                        "/v1/experiments", params={"cursor": cursor} if cursor else {}
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                choices.extend(i["key"] for i in page["items"])
+                cursor = page["next_cursor"]
+                if not cursor:
+                    break
+            if not choices:
+                return (
+                    None,
+                    None,
+                    "No experiments yet. Create a draft to begin.",
+                    [],
+                    None,
+                )
+            key = key if key in choices else choices[0]
+            path = "/v1/experiments/" + str(key)
+            config = api.get(path).raise_for_status().json()
+            data = api.get(path + "/results").raise_for_status().json()
+            if config["version"] != data["version"]:
+                raise ValueError("Version changed. Refresh before continuing.")
+            return (
+                render(data, config["state"], config["traffic_bps"]),
+                {"key": key, "version": data["version"]},
+                "",
+                choices,
+                key,
+            )
+        except httpx.HTTPStatusError as err:
+            msg = (
+                "Conflict. Refresh to check the version, name or transition."
+                if err.response.status_code == 409
+                else "Request failed. Check the API and refresh."
+            )
+        except httpx.RequestError:
+            msg = "API unavailable. Refresh after recovery."
+        except ValueError as err:
+            msg = str(err)
+        return None, None, msg, choices, key
+
+    return app
