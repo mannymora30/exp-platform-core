@@ -1,10 +1,13 @@
+import json
+import logging
 from http import HTTPStatus
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from psycopg import Error
+from psycopg import Error, OperationalError
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
@@ -37,6 +40,8 @@ def response(
 
 
 def database_error(request: Request, exc: SQLAlchemyError) -> Response:
+    state = None
+    unavailable = isinstance(exc, PoolTimeout)
     if isinstance(exc, DBAPIError) and isinstance(exc.orig, Error):
         state, name = exc.orig.sqlstate, exc.orig.diag.constraint_name
         if (state, name) == ("23P01", "no_active_layer_overlap"):
@@ -50,7 +55,29 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
             return response(request, 409, "duplicate-key")
         if state == "23514" and name in {"experiment_lifecycle", "draft_configuration"}:
             return response(request, 409, "invalid-transition")
-    return response(request, 503, "storage-unavailable")
+        if state:
+            unavailable = state.startswith(("08", "53")) or state in {
+                "57P01",
+                "57P02",
+                "57P03",
+                "40P01",
+            }
+        else:
+            unavailable = exc.connection_invalidated or isinstance(
+                exc.orig, OperationalError
+            )
+    if unavailable:
+        return response(request, 503, "storage-unavailable")
+    logging.getLogger(__name__).error(
+        json.dumps(
+            {
+                "event": "database_error",
+                "request_id": request.state.request_id,
+                "sqlstate": state,
+            }
+        )
+    )
+    return response(request, 500, "internal-error")
 
 
 def configure_errors(app: FastAPI) -> None:

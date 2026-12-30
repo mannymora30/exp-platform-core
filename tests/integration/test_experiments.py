@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -140,7 +141,7 @@ def test_frozen_fields_and_ramps(client: TestClient) -> None:
 
 
 def test_failed_audit_rolls_back_parent_and_children(
-    client: TestClient, db: Engine
+    client: TestClient, db: Engine, caplog: pytest.LogCaptureFixture
 ) -> None:
     seed(client)
     path = BASE + "/ranking-v1"
@@ -160,7 +161,21 @@ def test_failed_audit_rolls_back_parent_and_children(
                 "metrics": ["conversion_rate"],
             },
         )
-        assert result.status_code == 503
+        assert result.status_code == 500
+        assert result.json()["type"] == "urn:exp-platform:internal-error"
+        entries = [
+            json.loads(r.getMessage())
+            for r in caplog.records
+            if r.name == "exp_platform.api.errors"
+        ]
+        assert entries == [
+            {
+                "event": "database_error",
+                "request_id": result.headers["x-request-id"],
+                "sqlstate": "23514",
+            }
+        ]
+        assert "force_failure" not in caplog.text and "ranking-v1" not in caplog.text
         assert result.headers["content-type"] == "application/problem+json"
         assert "force_failure" not in result.text and "INSERT" not in result.text
         assert client.get(path).json() == before

@@ -116,3 +116,61 @@ def test_key_cli(client: TestClient, db: Engine) -> None:
         if row["id"] in {entry["id"] for entry in keys}:
             assert datetime.fromisoformat(row["revoked_at"]).tzinfo
     assert client.get(BASE).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("state", "status"),
+    [
+        ("08006", 503),
+        ("53300", 503),
+        ("57P01", 503),
+        ("57P03", 503),
+        ("42601", 500),
+        ("42P01", 500),
+        ("22003", 500),
+        ("57014", 500),
+    ],
+)
+def test_storage_error_mapping(
+    client: TestClient,
+    db: Engine,
+    state: str,
+    status: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    seed(client)
+    with db.begin() as conn:
+        conn.exec_driver_sql(f"""
+            CREATE FUNCTION gate_error() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              RAISE EXCEPTION 'private-parameter' USING ERRCODE = '{state}';
+            END $$""")
+        conn.exec_driver_sql(
+            "CREATE TRIGGER gate_error AFTER INSERT ON experiment_audit "
+            "FOR EACH ROW EXECUTE FUNCTION gate_error()"
+        )
+    try:
+        result = client.post(BASE + "/ranking-v1/start", json={"version": 1})
+        safe(result, status, "private-parameter", "ranking-v1")
+        assert client.get(BASE + "/ranking-v1").json()["version"] == 1
+        if status == 500:
+            assert result.headers["x-request-id"] in caplog.text
+            assert state in caplog.text
+            assert "private-parameter" not in caplog.text
+    finally:
+        with db.begin() as conn:
+            conn.exec_driver_sql("DROP TRIGGER gate_error ON experiment_audit")
+            conn.exec_driver_sql("DROP FUNCTION gate_error()")
+
+
+def test_pool_timeout(db: Engine, admin: dict[str, str]) -> None:
+    from sqlalchemy import create_engine
+
+    from exp_platform.main import create_app
+
+    limited = create_engine(db.url, pool_size=1, max_overflow=0, pool_timeout=0.01)
+    try:
+        with limited.connect(), TestClient(create_app(limited), headers=admin) as api:
+            safe(api.get(BASE), 503)
+    finally:
+        limited.dispose()
