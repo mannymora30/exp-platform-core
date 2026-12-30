@@ -1,0 +1,39 @@
+from collections.abc import Callable
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, Request
+from sqlalchemy import Engine
+
+from exp_platform.api.errors import Problem
+from exp_platform.db.keys import Scope, authenticate
+
+
+def engine(request: Request) -> Engine:
+    value: Engine = request.app.state.engine
+    return value
+
+
+DB = Annotated[Engine, Depends(engine)]
+
+
+def require(scope: Scope) -> Callable[[Request, Engine], UUID]:
+    def check(request: Request, db: DB) -> UUID:
+        headers = request.headers.getlist("authorization")
+        if len(headers) != 1:
+            raise Problem(401, "unauthorized")
+        scheme, _, token = headers[0].partition(" ")
+        if scheme.lower() != "bearer" or not token or not token.isascii():
+            raise Problem(401, "unauthorized")
+        principal = authenticate(db, token)
+        if principal is None:
+            raise Problem(401, "unauthorized")
+        if principal[1] != scope:
+            raise Problem(403, "wrong-scope")
+        return principal[0]
+
+    return check
+
+
+Admin = Annotated[UUID, Depends(require("admin"))]
+Ingest = Annotated[UUID, Depends(require("ingest"))]
