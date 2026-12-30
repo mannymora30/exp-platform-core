@@ -19,13 +19,15 @@ def calculate(
     if views:
         conn.exec_driver_sql(
             "INSERT INTO exposures(event_id,experiment_id,unit_id,observed_variant,"
-            "expected_variant,occurred_at) VALUES(%s,1,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            "expected_variant,occurred_at) VALUES(%s,1,%s,%s,%s,%s)"
+            " ON CONFLICT DO NOTHING",
             [(v.id, v.user, v.arm, v.expected, v.at) for v in views],
         )
     if sales:
         conn.exec_driver_sql(
             "INSERT INTO conversions(event_id,experiment_id,unit_id,amount_minor,"
-            "currency,occurred_at) VALUES(%s,1,%s,%s,'USD',%s) ON CONFLICT DO NOTHING",
+            "currency,occurred_at) VALUES(%s,1,%s,%s,'USD',%s)"
+            " ON CONFLICT DO NOTHING",
             [(c.id, c.user, c.amount, c.at) for c in sales],
         )
     return aggregate(conn, "ranking-v1", now)
@@ -126,3 +128,25 @@ def test_random_oracle(client: TestClient, db: Engine) -> None:
                 assert actual == expected, (case, actual, expected)
                 nested.rollback()
     print("oracle: 300 seeded datasets matched all totals exactly")
+
+
+def test_report(client: TestClient, db: Engine) -> None:
+    start(client)
+    url = PATH + "/results"
+    assert client.get(url).json()["eligible_units"] == 0
+    t = datetime.fromisoformat(client.get(PATH).json()["started_at"])
+    with db.begin() as conn:
+        views = [View(uuid4(), str(i), "control", "control", t) for i in range(102)]
+        views.extend(View(uuid4(), str(i), "new", "new", t) for i in range(2))
+        calculate(conn, views, [], t)
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["eligible_units"] == 100 and data["open_windows"] == 100
+    assert data["excluded_multi_variant"] == 2
+    assert data["preliminary"] and not data["trustworthy"]
+    assert data["warnings"][0] == "sample_ratio_mismatch"
+    assert "high_exclusion_rate" in data["warnings"]
+    assert "open_windows" in data["warnings"]
+    assert len(data["metrics"]) == 2
+    assert client.get(url, headers={"Authorization": "Bearer bad"}).status_code == 401

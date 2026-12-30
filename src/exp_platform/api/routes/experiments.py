@@ -1,5 +1,7 @@
 from base64 import b64decode, urlsafe_b64encode
 from binascii import Error
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
@@ -17,8 +19,10 @@ from exp_platform.api.schemas import (
     Version,
 )
 from exp_platform.db import repositories as repo
+from exp_platform.db.results import aggregate
 from exp_platform.db.tables import layers
 from exp_platform.domain.lifecycle import Command
+from exp_platform.domain.statistics import Check, Metric, metric, srm
 
 router = APIRouter(prefix="/v1", responses=problems(401, 403, 422, 500, 503))
 writes = problems(400, 409, 413)
@@ -93,3 +97,74 @@ def change(
     result = repo.change(db, key, body.version, actor, command)
     request.app.state.cache.invalidate(key)
     return Summary.model_validate(result.summary())
+
+
+@dataclass
+class Results:
+    experiment: str
+    version: int
+    as_of: datetime
+    preliminary: bool
+    trustworthy: bool
+    planned_sample_size: int
+    exposed_units: int
+    eligible_units: int
+    excluded_multi_variant: int
+    excluded_unknown: int
+    variant_mismatches: int
+    open_windows: int
+    currency: str
+    warnings: list[str]
+    srm: Check
+    metrics: list[Metric]
+
+
+@router.get("/experiments/{key}/results", responses=problems(404))
+def results(key: Key, db: DB, actor: Admin) -> Results:
+    with (
+        db.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
+        conn.begin(),
+    ):
+        now = conn.exec_driver_sql("SELECT transaction_timestamp()").scalar_one()
+        record = repo.read(conn, key)
+        data = aggregate(conn, key, now)
+    counts = [arm[0] for arm in data["arms"].values()]
+    check = srm(counts, [v.weight_bps for v in record.config.variants])
+    eligible = sum(counts)
+    early = eligible < record.planned_sample_size
+    metrics = [metric(name, data["arms"]) for name in record.metrics]
+    warnings = []
+    if check.status == "mismatch":
+        warnings.append("sample_ratio_mismatch")
+    if data["unknown"]:
+        warnings.append("unknown_variant")
+    if (data["multi"] + data["unknown"]) * 100 > data["exposed"]:
+        warnings.append("high_exclusion_rate")
+    if data["mismatches"]:
+        warnings.append("variant_mismatch")
+    if data["open"]:
+        warnings.append("open_windows")
+    if early:
+        warnings.append("sample_size_not_reached")
+    if check.status == "insufficient_data" or any(
+        c.status != "ok" for m in metrics for c in m.comparisons
+    ):
+        warnings.append("insufficient_data")
+    return Results(
+        key,
+        record.version,
+        now,
+        early,
+        not warnings,
+        record.planned_sample_size,
+        data["exposed"],
+        eligible,
+        data["multi"],
+        data["unknown"],
+        data["mismatches"],
+        data["open"],
+        record.currency,
+        warnings,
+        check,
+        metrics,
+    )

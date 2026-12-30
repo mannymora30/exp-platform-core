@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]==3.2.13",
     "pydantic==2.12.5",
     "sqlalchemy==2.0.44",
+    "scipy==1.15.3",
     "uvicorn==0.38.0",
 ]
 
@@ -20,7 +21,6 @@ dev = [
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pytest==8.4.2",
-    "scipy==1.15.3",
     "hypothesis==6.142.4",
     "ruff==0.14.0",
     "mypy==1.18.2",
@@ -44,3 +44,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 python_version = "3.11"
 strict = true
 files = ["src", "tests", "scripts", "migrations"]
+
+[tool.setuptools.package-data]
+exp_platform = ["db/sql/*.sql"]
