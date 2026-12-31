@@ -9,6 +9,7 @@ from sqlalchemy import Engine, text
 from test_experiments import BASE, draft, seed
 
 from exp_platform.api.routes.events import statement
+from exp_platform.operations import exhausted, registry
 
 EXP = "/v1/exposures:batch"
 BUY = "/v1/conversions:batch"
@@ -194,6 +195,7 @@ def test_event_deadlock(
             "CREATE TRIGGER fail_event AFTER INSERT ON exposures "
             "FOR EACH STATEMENT EXECUTE FUNCTION fail_event()"
         )
+    given_up = exhausted.labels("ingestion")._value.get()
     try:
         result = client.post(EXP, json={"items": [item(), item()]}, headers=ingest)
         with db.connect() as conn:
@@ -210,8 +212,10 @@ def test_event_deadlock(
                 "40P01" in caplog.text and result.headers["x-request-id"] in caplog.text
             )
             assert "visitor-11" not in caplog.text
+            assert exhausted.labels("ingestion")._value.get() == given_up + 1
         else:
             assert result.json()["accepted"] == 2
+            assert exhausted.labels("ingestion")._value.get() == given_up
     finally:
         with db.begin() as conn:
             conn.exec_driver_sql("DROP TRIGGER fail_event ON exposures")
@@ -305,3 +309,42 @@ def test_a_reused_id_with_different_content_is_reported(
     assert client.patch(PATH, json={"version": 3, "traffic_bps": 9000}).is_success
     again = client.post(EXP, json={"items": [view]}, headers=ingest).json()
     assert again["duplicate"] == 1
+
+
+def test_replies_metrics_and_table_agree(
+    client: TestClient, db: Engine, ingest: dict[str, str]
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from random import Random
+
+    start(client)
+    names = ("accepted", "duplicate", "rejected")
+
+    def counted() -> list[float]:
+        return [
+            registry.get_sample_value(
+                "experiment_events_total", {"kind": "exposures", "outcome": name}
+            )
+            or 0
+            for name in names
+        ]
+
+    pool = [item() for _ in range(300)] + [item(experiment="missing")] * 30
+    batches = [Random(i).sample(pool, 100) for i in range(24)]
+
+    def send(batch: list[dict[str, Any]]) -> list[int]:
+        while (r := client.post(EXP, json={"items": batch}, headers=ingest)).is_error:
+            assert r.status_code == 503
+        return [r.json()[name] for name in names]
+
+    before = counted()
+    with ThreadPoolExecutor(8) as workers:
+        replies = list(workers.map(send, batches))
+    assert all(sum(reply) == 100 for reply in replies)
+    totals = [sum(column) for column in zip(*replies, strict=True)]
+    assert [b - a for a, b in zip(before, counted(), strict=True)] == totals
+    with db.connect() as conn:
+        stored = conn.exec_driver_sql("SELECT count(*) FROM exposures").scalar_one()
+    sent = {row["event_id"] for batch in batches for row in batch}
+    missing = {row["event_id"] for row in pool[300:]}
+    assert stored == totals[0] == len(sent - missing)

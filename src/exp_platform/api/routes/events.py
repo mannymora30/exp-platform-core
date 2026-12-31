@@ -148,12 +148,12 @@ def conflicts(kind: Kind) -> str:
     if kind == "exposures":
         ours, theirs = "t.observed_variant", "i.variant"
     else:
-        ours, theirs = "t.amount_minor, t.currency", "i.amount_minor, i.currency"
+        ours, theirs = "t.amount_minor", "i.amount_minor"
     return f"""
     SELECT i.idx
     FROM jsonb_to_recordset(CAST(:payload AS jsonb)) AS i(
       idx int,event_id uuid,experiment text,unit_id text,occurred_at timestamptz,
-      variant text,amount_minor bigint,currency text)
+      variant text,amount_minor bigint)
     JOIN {kind} t ON t.event_id = i.event_id
     JOIN experiments e ON e.id = t.experiment_id
     WHERE (e.experiment_key, t.unit_id, t.occurred_at, {ours})

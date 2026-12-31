@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -8,12 +9,13 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
+from starlette.types import Message
 from test_events import EXP, PATH, item, start
 
 from exp_platform import operations as ops
 from exp_platform.api.admission import MAX_WAITING
 from exp_platform.db.keys import digest, inventory, revoke
-from exp_platform.main import Boundary
+from exp_platform.main import Boundary, create_app
 
 BAD = {"Authorization": "Bearer not-a-real-key"}
 
@@ -146,3 +148,36 @@ def test_only_a_bounded_number_of_batches_may_wait(
     finally:
         admission._waiting = 0
     assert shed("batch_slots") == before + 1
+
+
+def test_body_memory_is_given_back(client: TestClient) -> None:
+    """Together these are far more than the shared budget. One at a time they fit."""
+    url = "/v1/exposures:batch"
+    for size, status in ((1_000_000, 401), (2_000_000, 413)):
+        for _ in range(40):
+            reply = client.post(url, content=b" " * size, headers={"Authorization": ""})
+            assert reply.status_code == status
+
+
+def test_a_stalled_upload_is_ended(db: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from exp_platform.api import bodies
+
+    monkeypatch.setattr(bodies, "MAX_SECONDS", 0.05)
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        await asyncio.sleep(60)
+        raise AssertionError("still waiting for the body")
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/exposures:batch",
+        "headers": [],
+        "query_string": b"",
+    }
+    asyncio.run(create_app(db)(scope, receive, send))
+    assert sent[0]["status"] == 408
