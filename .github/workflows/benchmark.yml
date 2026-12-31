@@ -4,7 +4,7 @@ name: Benchmarks
 on:
   workflow_dispatch:
   push:
-    branches: [benchmark]
+    branches: ["benchmark*"]
 
 permissions:
   contents: read
@@ -44,11 +44,49 @@ jobs:
 
   service:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    services: *database
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
+      - run: uv run --no-sync python -m benchmarks.service
+      - &before
+        name: Check out the code to compare with
+        run: |
+          git worktree add ../before ee71ba893cda7cdd8d82ba9d8418e568e5a56023
+          rm -r ../before/benchmarks && cp -r benchmarks ../before/benchmarks
+      - name: The same benchmark on that code
+        run: |
+          cd ../before
+          PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.service
+
+  mixed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services: *database
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
+      - run: uv run --no-sync python -m benchmarks.mixed
+      - *before
+      - name: The same benchmark on that code
+        run: |
+          cd ../before
+          PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.mixed --label before --rounds 2
+
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
     services: *database
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
-      - run: uv run --no-sync python -m benchmarks.service
+      - run: uv run --no-sync python -m benchmarks.soak ${{ job.services.postgres.id }}

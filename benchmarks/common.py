@@ -66,20 +66,23 @@ def throwaway() -> Iterator[Engine]:
     """Create, migrate and finally drop a database next to EXP_DATABASE_URL."""
     owner = database()
     name = "exp_bench_" + uuid4().hex
-    with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+    # PostgreSQL may be restarted meanwhile, so no connection stays open.
+    cluster = owner.execution_options(isolation_level="AUTOCOMMIT")
+    with cluster.connect() as conn:
         conn.exec_driver_sql(f"CREATE DATABASE {name} TEMPLATE template0")
-        engine = create_engine(owner.url.set(database=name))
-        try:
-            config = Config("alembic.ini")
-            with engine.connect() as target:
-                config.attributes["connection"] = target
-                command.upgrade(config, "head")
-            script(engine, CONFIG.format(actor=uuid4()))
-            yield engine
-        finally:
-            engine.dispose()
+    engine = create_engine(owner.url.set(database=name), pool_pre_ping=True)
+    try:
+        config = Config("alembic.ini")
+        with engine.connect() as target:
+            config.attributes["connection"] = target
+            command.upgrade(config, "head")
+        script(engine, CONFIG.format(actor=uuid4()))
+        yield engine
+    finally:
+        engine.dispose()
+        with cluster.connect() as conn:
             conn.exec_driver_sql(f"DROP DATABASE {name} WITH (FORCE)")
-            owner.dispose()
+        owner.dispose()
 
 
 def fill(engine: Engine, exposures: int) -> None:
