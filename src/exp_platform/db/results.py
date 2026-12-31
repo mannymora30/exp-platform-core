@@ -10,6 +10,11 @@ from sqlalchemy import Connection, select, text
 from exp_platform.db.tables import experiments, variants
 
 QUERY = text((Path(__file__).parent / "sql" / "results.sql").read_text())
+BUYERS = text("""
+    SELECT count(*) FROM (
+        SELECT DISTINCT unit_id FROM conversions WHERE experiment_id = :id
+    ) buyers
+""")
 
 
 class Totals(TypedDict):
@@ -51,8 +56,12 @@ def fold(rows: Iterable[Any], arms: Iterable[str]) -> tuple[Totals, int]:
     return totals, events
 
 
-def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]:
-    """Return totals and the exposure event count. The experiment must exist."""
+def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int, int]:
+    """Return totals, the number of exposure events, and the unseen buyers.
+
+    An unseen buyer has a purchase but no exposure that counts. The experiment
+    must exist, and all queries must share one snapshot.
+    """
     config = conn.execute(
         select(
             experiments.c.id,
@@ -81,8 +90,11 @@ def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]
             "span": timedelta(seconds=config.attribution_seconds),
             "as_of": now,
         },
-    )
-    return fold(rows, arms)
+    ).all()
+    # No exposures at all gives no rows, and that is when this matters most.
+    buyers: int = conn.execute(BUYERS, {"id": config.id}).scalar_one()
+    unseen = buyers - sum(row.known_buyers for row in rows)
+    return *fold(rows, arms), unseen
 
 
 def aggregate(conn: Connection, key: str, now: datetime) -> Totals:

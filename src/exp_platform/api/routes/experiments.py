@@ -136,6 +136,7 @@ class Results:
     excluded_unknown: int
     variant_mismatches: int
     open_windows: int
+    buyers_without_exposure: int
     currency: str
     warnings: list[str]
     srm: Check
@@ -155,7 +156,7 @@ def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
         ):
             now = conn.exec_driver_sql("SELECT transaction_timestamp()").scalar_one()
             record = repo.read(conn, key)
-            data, events = report_data(conn, key, now)
+            data, events, unseen = report_data(conn, key, now)
     except DBAPIError as exc:
         # The database is healthy. This report exceeds its time budget, and
         # "storage-unavailable" would invite clients to retry in a loop.
@@ -185,6 +186,8 @@ def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
         arm[1] < 1000 for arm in data["arms"].values()
     ):
         warnings.append("few_buyers_revenue_interval")
+    if unseen * 100 > unseen + sum(arm[1] for arm in data["arms"].values()):
+        warnings.append("buyers_without_exposure")
     if data["open"]:
         warnings.append("open_windows")
     if early:
@@ -210,6 +213,7 @@ def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
         data["unknown"],
         data["mismatches"],
         data["open"],
+        unseen,
         record.currency,
         warnings,
         check,

@@ -75,10 +75,11 @@ def test_mixed(client: TestClient, ingest: dict[str, str], db: Engine) -> None:
     data = response.json()
     assert [
         data[k] for k in ("accepted", "duplicate", "rejected", "variant_mismatches")
-    ] == [3, 1, 9, 2]
-    assert [e["index"] for e in data["errors"]] == [0, 5, 6, 7, 8, 9, 10, 11, 12]
-    assert [e["reason"] for e in data["errors"]][:4] == [
+    ] == [3, 0, 10, 2]
+    assert [e["index"] for e in data["errors"]] == [0, 2, 5, 6, 7, 8, 9, 10, 11, 12]
+    assert [e["reason"] for e in data["errors"]][:5] == [
         "invalid_text",
+        "event_id_conflict",
         "invalid_text",
         "draft",
         "unknown_experiment",
@@ -93,7 +94,11 @@ def test_mixed(client: TestClient, ingest: dict[str, str], db: Engine) -> None:
         )
     again = client.post(EXP, json={"items": rows[1:5]}, headers=ingest).json()
     assert again == dict(
-        accepted=0, duplicate=4, rejected=0, variant_mismatches=0, errors=[]
+        accepted=0,
+        duplicate=3,
+        rejected=1,
+        variant_mismatches=0,
+        errors=[{"index": 1, "reason": "event_id_conflict"}],
     )
     purchases = [buy(amount_minor=x) for x in (-1, 2**63, True, 2.5, 2**63 - 1)]
     purchases.extend([buy(currency="EUR"), buy(event_id=good["event_id"])])

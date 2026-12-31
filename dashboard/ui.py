@@ -91,6 +91,14 @@ def progress(data: Row, state: str) -> str:
     return "Finished" if state == "stopped" else "Target reached"
 
 
+def explain(warning: str, data: Row) -> str:
+    if warning == "few_buyers_revenue_interval":
+        return "Few buyers: revenue intervals may be too narrow"
+    if warning == "buyers_without_exposure":
+        return f"{data[warning]:,} buyers were never recorded as seeing the page"
+    return warning.replace("_", " ").capitalize()
+
+
 def verdict(c: Row, trusted: bool, finished: bool) -> tuple[str, str]:
     """Describe one comparison. Color never claims more than the words do."""
     if not trusted:
@@ -272,12 +280,7 @@ def render(d: Row, state: str, traffic: int) -> Any:
                 className="grid",
             ),
             html.P(
-                " · ".join(
-                    "Few buyers — revenue intervals may be too narrow"
-                    if w == "few_buyers_revenue_interval"
-                    else w.replace("_", " ")
-                    for w in d["warnings"]
-                ),
+                " · ".join(explain(w, d) for w in d["warnings"]),
                 className="note",
             ),
             html.Div(cards, className="metrics"),
@@ -288,6 +291,7 @@ def render(d: Row, state: str, traffic: int) -> Any:
 
 def dashboard(api: httpx.Client) -> Dash:
     app = Dash(__name__, title="Experiment desk", update_title="Loading…")
+
     app.layout = html.Main(
         [
             html.Header(

@@ -29,7 +29,7 @@ def measure(engine: Engine, runs: int, plan: bool) -> None:
             with conn.begin():
                 conn.exec_driver_sql("SET LOCAL statement_timeout = 0")
                 before = perf_counter()
-                totals, count = report_data(conn, KEY, datetime.now(UTC))
+                totals, count, *_ = report_data(conn, KEY, datetime.now(UTC))
                 times.append(perf_counter() - before)
     event.remove(engine, "before_cursor_execute", capture)
     print(

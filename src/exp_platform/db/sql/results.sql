@@ -15,19 +15,23 @@ WITH history AS (
     SELECT h.unit_id, min(h.arm) AS arm, bool_or(h.multi) AS multi,
            min(h.events) AS events, min(h.mismatches) AS mismatches,
            min(h.first_seen) AS first_seen,
-           count(c.amount_minor) AS purchases, sum(c.amount_minor) AS revenue
+           count(c.amount_minor) AS all_purchases,
+           count(c.amount_minor) FILTER (WHERE w.attributed) AS purchases,
+           sum(c.amount_minor) FILTER (WHERE w.attributed) AS revenue
     FROM history h
     -- LEFT JOIN keeps units that bought nothing. They count as zeros.
-    LEFT JOIN conversions c ON c.unit_id = h.unit_id
-      AND c.experiment_id = :id
-      AND c.occurred_at >= h.first_seen
-      AND c.occurred_at <= h.first_seen + CAST(:span AS interval)
-      AND c.occurred_at <= coalesce(CAST(:stopped_at AS timestamptz), 'infinity')
-                           + CAST(:span AS interval)
+    LEFT JOIN conversions c ON c.unit_id = h.unit_id AND c.experiment_id = :id
+    CROSS JOIN LATERAL (
+        SELECT c.occurred_at >= h.first_seen
+           AND c.occurred_at <= h.first_seen + CAST(:span AS interval)
+           AND c.occurred_at <= coalesce(CAST(:stopped_at AS timestamptz), 'infinity')
+                                + CAST(:span AS interval) AS attributed
+    ) w
     GROUP BY h.unit_id
 )
 SELECT multi, arm, count(*) AS n, sum(events) AS events, sum(mismatches) AS mismatches,
        count(*) FILTER (WHERE purchases > 0) AS buyers,
+       count(*) FILTER (WHERE all_purchases > 0) AS known_buyers,
        coalesce(sum(revenue), 0) AS total,
        coalesce(sum(revenue * revenue), 0) AS squares,
        count(*) FILTER (

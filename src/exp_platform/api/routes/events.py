@@ -143,6 +143,24 @@ def statement(kind: Kind) -> str:
     """
 
 
+def conflicts(kind: Kind) -> str:
+    """Find IDs already stored for a different event. The stored row is kept."""
+    if kind == "exposures":
+        ours, theirs = "t.observed_variant", "i.variant"
+    else:
+        ours, theirs = "t.amount_minor, t.currency", "i.amount_minor, i.currency"
+    return f"""
+    SELECT i.idx
+    FROM jsonb_to_recordset(CAST(:payload AS jsonb)) AS i(
+      idx int,event_id uuid,experiment text,unit_id text,occurred_at timestamptz,
+      variant text,amount_minor bigint,currency text)
+    JOIN {kind} t ON t.event_id = i.event_id
+    JOIN experiments e ON e.id = t.experiment_id
+    WHERE (e.experiment_key, t.unit_id, t.occurred_at, {ours})
+      IS DISTINCT FROM (i.experiment, i.unit_id, i.occurred_at, {theirs})
+    """
+
+
 def store(
     conn: Connection,
     kind: Kind,
@@ -166,6 +184,15 @@ def store(
             row["expected"] = expected[key]
     result = conn.execute(text(statement(kind)), {"payload": json.dumps(rows)}).one()
     errors = invalid + [Rejection(**e) for e in result.errors or []]
+    if result.accepted + len(errors) < size:
+        # A new statement also sees rows that a concurrent batch just committed.
+        refused = {e.index for e in errors}
+        found = conn.execute(text(conflicts(kind)), {"payload": json.dumps(rows)})
+        errors += [
+            Rejection(index=i, reason="event_id_conflict")
+            for i in found.scalars()
+            if i not in refused
+        ]
     errors.sort(key=lambda e: e.index)
     return Counts(
         accepted=result.accepted,

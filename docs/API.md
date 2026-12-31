@@ -246,6 +246,7 @@ Content-Type: application/json
   "excluded_unknown": 0,
   "variant_mismatches": 0,
   "open_windows": 0,
+  "buyers_without_exposure": 0,
   "currency": "USD",
   "warnings": [
     "few_buyers_revenue_interval",
