@@ -1,5 +1,7 @@
 # exp-platform-core
 
+**Project owner and final reviewer:** [Manuel “Manny” Almanzar](https://github.com/mannymora30). AI tools wrote most of the code, tests, and documentation under my direction.
+
 [![Backend checks](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml)
 [![Docker demo](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml)
 
@@ -164,9 +166,9 @@ regression tests.
 CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, checks the Spark
 job and the alert rules, then builds the Docker demo and clicks through it in Chrome.
 
-AI tools wrote most of the code, tests and documentation in this repository, under the
-author's direction and review. [AGENTS.md](AGENTS.md) is the specification they worked
-from. One of its decisions, the five-second configuration cache, was later
-[replaced](docs/ARCHITECTURE.md#7-several-instances-one-truth).
+[AGENTS.md](AGENTS.md) records the original design. One decision changed after testing:
+the [five-second cache](docs/ARCHITECTURE.md#7-several-instances-one-truth) let a second
+server keep assigning users after a confirmed pause. The service now checks the version
+on each request. A request already in progress when the pause is confirmed can still finish.
 
 [MIT license](LICENSE)
