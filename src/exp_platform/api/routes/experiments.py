@@ -2,12 +2,14 @@ from base64 import b64decode, urlsafe_b64encode
 from binascii import Error
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from threading import BoundedSemaphore
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
 from psycopg.errors import QueryCanceled
 from sqlalchemy.exc import DBAPIError
 
+from exp_platform import operations as ops
 from exp_platform.api.dependencies import DB, Admin
 from exp_platform.api.errors import Problem, problems
 from exp_platform.api.schemas import (
@@ -111,6 +113,15 @@ def change(key: Key, command: Command, body: Version, db: DB, actor: Admin) -> S
     return Summary.model_validate(result.summary())
 
 
+def report_slots() -> BoundedSemaphore:
+    """A report can hold a connection for ten seconds. Two may do so at once.
+
+    Without a limit, a few dozen reports take all 15 connections and assignment
+    fails for everyone.
+    """
+    return BoundedSemaphore(2)
+
+
 @dataclass
 class Results:
     experiment: str
@@ -133,6 +144,10 @@ class Results:
 
 @router.get("/experiments/{key}/results", responses=problems(404))
 def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
+    slots: BoundedSemaphore = request.app.state.reports
+    if not slots.acquire(blocking=False):
+        ops.shed.labels("report_slots").inc()
+        raise Problem(503, "report-busy")
     try:
         with (
             db.connect().execution_options(isolation_level="REPEATABLE READ") as conn,
@@ -148,6 +163,8 @@ def results(key: Key, db: DB, actor: Admin, request: Request) -> Results:
             request.state.sqlstate = exc.orig.sqlstate
             raise Problem(503, "report-timeout") from exc
         raise
+    finally:
+        slots.release()
     counts = [arm[0] for arm in data["arms"].values()]
     check = srm(counts, [v.weight_bps for v in record.config.variants])
     eligible = sum(counts)

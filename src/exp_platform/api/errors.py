@@ -1,4 +1,3 @@
-import json
 import logging
 from http import HTTPStatus
 from uuid import uuid4
@@ -12,6 +11,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from exp_platform.api.schemas import ProblemDetails
+from exp_platform.operations import emit
 
 
 def problems(*statuses: int) -> dict[int | str, dict[str, object]]:
@@ -39,6 +39,7 @@ def response(
     request: Request, status: int, code: str, version: int | None = None
 ) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None) or uuid4().hex
+    request.state.error = code
     body: dict[str, object] = {
         "type": f"urn:exp-platform:{code}",
         "status": status,
@@ -48,7 +49,7 @@ def response(
     if version is not None:
         body["current_version"] = version
     headers = {"X-Request-ID": request_id}
-    if status == 429:
+    if status == 429 or code.endswith("-busy"):
         headers["Retry-After"] = "1"
     if status == 401:
         headers["WWW-Authenticate"] = "Bearer"
@@ -87,14 +88,12 @@ def database_error(request: Request, exc: SQLAlchemyError) -> Response:
             unavailable = exc.connection_invalidated or isinstance(
                 exc.orig, OperationalError
             )
-    logging.getLogger(__name__).error(
-        json.dumps(
-            {
-                "event": "database_error",
-                "request_id": request.state.request_id,
-                "sqlstate": state,
-            }
-        )
+    emit(
+        logging.ERROR,
+        "database_error",
+        request_id=request.state.request_id,
+        sqlstate=state,
+        error=type(exc.orig if isinstance(exc, DBAPIError) else exc).__name__,
     )
     if unavailable:
         return response(request, 503, "storage-unavailable")

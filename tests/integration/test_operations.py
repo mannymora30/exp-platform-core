@@ -75,6 +75,7 @@ def test_privacy(
     metrics = client.get("/metrics").text
     for word in [
         "experiment_pool_used",
+        'experiment_retries_exhausted_total{operation="ingestion"} ',
         "experiment_deadlock_retries_total",
         "variant_mismatches",
         "accepted",
@@ -84,12 +85,13 @@ def test_privacy(
     logs = [
         json.loads(r.getMessage())
         for r in caplog.records
-        if r.name == "exp_platform.requests"
+        if r.name == "exp_platform.log"
     ]
-    assert logs and all(
-        {"request_id", "route", "status", "duration", "sqlstate"} <= r.keys()
-        for r in logs
-    )
+    fields = {"request_id", "route", "status", "duration", "error", "sqlstate"}
+    origin = {"time", "level", "service", "instance", "pid", "event"}
+    assert logs and all(fields | origin <= r.keys() for r in logs)
+    refused = [r for r in logs if r["status"] == 401]
+    assert refused and all(r["error"] == "unauthorized" for r in refused)
     assert all(
         r.headers["x-request-id"] in {log["request_id"] for log in logs}
         for r in replies

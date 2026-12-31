@@ -1,6 +1,7 @@
 """One kind of traffic must not be able to take down another."""
 
 import socket
+import sys
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import suppress
 from pathlib import Path
@@ -73,6 +74,7 @@ def resident(pid: int) -> int:
     return int(fields[1]) * 4096
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
 def test_unfinished_uploads_cannot_grow_memory_without_limit(
     client: TestClient, db: Engine, admin: dict[str, str]
 ) -> None:
@@ -80,6 +82,9 @@ def test_unfinished_uploads_cannot_grow_memory_without_limit(
     head = b"POST /v1/exposures:batch HTTP/1.1\r\nHost: x\r\n"
     head += b"Content-Length: 1048576\r\n\r\n"
     with server(db) as (process, api):
+        # Threads and connections cost memory once. Uploads are what is measured.
+        with ThreadPoolExecutor(40) as pool:
+            list(pool.map(lambda _: api.get("/readyz"), range(200)))
         before = resident(process.pid)
         sockets = []
         for _ in range(150):

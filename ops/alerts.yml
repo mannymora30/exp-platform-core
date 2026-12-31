@@ -4,10 +4,10 @@ groups:
   - name: exp-platform
     rules:
       - alert: ServiceFailing
-        # Overload also answers 503, so shed batches do not count as failures.
+        # Overload also answers 503, so shed requests do not count as failures.
         expr: |
           sum(rate(experiment_request_seconds_count{status="5xx"}[5m]))
-            - (sum(rate(experiment_shed_batches_total[5m])) or vector(0))
+            - (sum(rate(experiment_shed_requests_total[5m])) or vector(0))
             > 0.01 * sum(rate(experiment_request_seconds_count[5m]))
         for: 5m
         labels: {severity: page}
@@ -15,9 +15,30 @@ groups:
           summary: More than 1% of requests fail for a reason other than overload.
           runbook: docs/RUNBOOK.md
 
+      - alert: InstanceDown
+        expr: up{job="exp-platform"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: One process does not answer its metrics endpoint.
+          runbook: docs/RUNBOOK.md
+
+      - alert: InstanceFailing
+        # A sum over all instances hides one bad instance, or does not name it.
+        expr: |
+          sum by(instance)(rate(experiment_request_seconds_count{status="5xx"}[5m]))
+            - (sum by(instance)(rate(experiment_shed_requests_total[5m]))
+               or 0 * sum by(instance)(rate(experiment_request_seconds_count[5m])))
+            > 0.05 * sum by(instance)(rate(experiment_request_seconds_count[5m]))
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: One process fails more than 5% of its requests.
+          runbook: docs/RUNBOOK.md
+
       - alert: BatchesShed
         expr: |
-          sum(rate(experiment_shed_batches_total{reason="batch_slots"}[5m]))
+          sum(rate(experiment_shed_requests_total{reason="batch_slots"}[5m]))
             > 0.05 * sum(rate(experiment_request_seconds_count{route=~"/v1/(exposures|conversions):batch"}[5m]))
         for: 10m
         labels: {severity: ticket}
@@ -26,7 +47,7 @@ groups:
           runbook: docs/RUNBOOK.md
 
       - alert: UnknownKeys
-        expr: sum(rate(experiment_shed_batches_total{reason="lookup_slots"}[5m])) > 1
+        expr: sum(rate(experiment_shed_requests_total{reason="lookup_slots"}[5m])) > 1
         for: 5m
         labels: {severity: ticket}
         annotations:
@@ -40,6 +61,25 @@ groups:
         labels: {severity: page}
         annotations:
           summary: A process is close to its database connection limit.
+          runbook: docs/RUNBOOK.md
+
+      - alert: RetriesExhausted
+        # One deadlock is normal and is retried. Losing three times is not.
+        expr: sum by(operation)(increase(experiment_retries_exhausted_total[15m])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: A transaction deadlocked on every attempt and was given up.
+          runbook: docs/RUNBOOK.md
+
+      - alert: ExposuresMissing
+        # Nothing fails when a client stops sending exposures. Reports go wrong.
+        expr: |
+          sum(increase(experiment_events_total{kind="conversions",outcome="accepted"}[30m])) > 100
+            unless sum(increase(experiment_events_total{kind="exposures",outcome="accepted"}[30m])) > 0
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: Purchases arrive but no exposures do.
           runbook: docs/RUNBOOK.md
 
       - alert: VariantsDisagree

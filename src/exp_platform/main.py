@@ -1,4 +1,4 @@
-import json
+import logging
 from collections.abc import Callable
 from time import monotonic
 from uuid import uuid4
@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 from starlette.datastructures import MutableHeaders
 from starlette.requests import ClientDisconnect
@@ -13,20 +14,21 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from exp_platform import operations as ops
 from exp_platform.api.admission import BATCHES, Admission
-from exp_platform.api.dependencies import DB, Admin
+from exp_platform.api.bodies import Bodies, Refused
+from exp_platform.api.dependencies import DB, Token, permit
 from exp_platform.api.errors import configure_errors, problems, response
 from exp_platform.api.routes import assignments, events, experiments
 from exp_platform.config import database
-
-MAX_BODY = 1 << 20
+from exp_platform.db.keys import authenticate, digest
 
 
 class Boundary:
-    """Reject oversized writes before FastAPI can buffer the full body."""
+    """Tag, log and measure every request, and refuse excess ones early."""
 
     def __init__(self, app: ASGIApp, clock: Callable[[], float]) -> None:
         self.app = app
         self.admission = Admission(clock)
+        self.bodies = Bodies()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -35,28 +37,29 @@ class Boundary:
         started = monotonic()
         request = Request(scope, receive)
         request.state.request_id = uuid4().hex
-        batch = request.url.path in BATCHES
+        # The router matches scope["path"]. request.url is rebuilt from the Host
+        # header, so a client could make the two disagree and skip admission.
+        batch = scope["path"] in BATCHES
 
         async def tagged(message: Message) -> None:
             if message["type"] == "http.response.start":
                 # A shed batch never reaches the router that sets scope["route"].
-                known = request.url.path if batch else "unmatched"
+                known = scope["path"] if batch else "unmatched"
                 route = getattr(scope.get("route"), "path", known)
                 elapsed = monotonic() - started
                 status = message["status"]
                 if batch and status in (401, 403):
                     self.admission.forget(request)
                 ops.latency.labels(route, f"{status // 100}xx").observe(elapsed)
-                ops.log.info(
-                    json.dumps(
-                        dict(
-                            request_id=request.state.request_id,
-                            route=route,
-                            status=status,
-                            duration=elapsed,
-                            sqlstate=getattr(request.state, "sqlstate", None),
-                        )
-                    )
+                ops.emit(
+                    logging.ERROR if status >= 500 else logging.INFO,
+                    "request",
+                    request_id=request.state.request_id,
+                    route=route,
+                    status=status,
+                    duration=elapsed,
+                    error=getattr(request.state, "error", None),
+                    sqlstate=getattr(request.state, "sqlstate", None),
                 )
                 MutableHeaders(scope=message)["X-Request-ID"] = request.state.request_id
             await send(message)
@@ -64,42 +67,39 @@ class Boundary:
         if request.method not in {"POST", "PATCH"}:
             await self.app(scope, receive, tagged)
             return
-        data = bytearray()
         try:
-            async for chunk in request.stream():
-                if len(data) + len(chunk) > MAX_BODY:
-                    await response(request, 413, "body-too-large")(
-                        scope, receive, tagged
-                    )
-                    return
-                data.extend(chunk)
+            async with self.bodies.read(request) as body:
+                await self._enter(request, body, batch, tagged)
+        except Refused as refusal:
+            if refusal.status == 503:
+                ops.shed.labels("body_memory").inc()
+            await response(request, refusal.status, refusal.code)(
+                scope, receive, tagged
+            )
         except ClientDisconnect:
             return
-        try:
-            data.decode("utf-8")
-        except UnicodeDecodeError:
-            await response(request, 400, "invalid-encoding")(scope, receive, tagged)
-            return
-        body = bytes(data)
-        data.clear()
+
+    async def _enter(
+        self, request: Request, body: bytes, batch: bool, send: Send
+    ) -> None:
         replayed = False
 
         async def replay() -> Message:
             nonlocal replayed
             if replayed:
-                return await receive()
+                return await request.receive()
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
         if not batch:
-            await self.app(scope, replay, tagged)
+            await self.app(request.scope, replay, send)
             return
         refusal = await self.admission.refuse(request)
         if refusal is not None:
-            await refusal(scope, receive, tagged)
+            await refusal(request.scope, request.receive, send)
             return
         try:
-            await self.app(scope, replay, tagged)
+            await self.app(request.scope, replay, send)
         finally:
             self.admission.batches.release()
 
@@ -111,6 +111,8 @@ def create_app(
     app.state.engine = engine if engine is not None else database()
     app.state.limits = ops.Limits(clock)
     app.state.configurations = assignments.Configurations()
+    app.state.reports = experiments.report_slots()
+    app.state.scraper = None
     configure_errors(app)
 
     app.add_middleware(Boundary, clock=clock)
@@ -130,7 +132,21 @@ def create_app(
         return {"status": "ready"}
 
     @app.get("/metrics", include_in_schema=False)
-    def metrics(db: DB, actor: Admin) -> Response:
+    def metrics(request: Request, db: DB, token: Token) -> Response:
+        # A database outage is when metrics matter most, and no key can be checked
+        # then. The last scraper's key still works: nobody can have revoked it in
+        # a database that is down.
+        proof = digest(token)
+        try:
+            principal = authenticate(db, token)
+        except SQLAlchemyError:
+            if proof != app.state.scraper:
+                raise
+        else:
+            if proof == app.state.scraper:
+                app.state.scraper = None
+            permit(request, principal, "admin")
+            app.state.scraper = proof
         assert isinstance(db.pool, QueuePool)
         ops.pool.set(db.pool.checkedout())
         return Response(

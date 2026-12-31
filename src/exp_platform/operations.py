@@ -1,15 +1,48 @@
+import json
 import logging
+import os
+import socket
 from collections.abc import Callable
+from datetime import UTC, datetime
 from threading import Lock
 from uuid import UUID
 
-from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
+from prometheus_client import (
+    CollectorRegistry,
+    Counter,
+    Gauge,
+    Histogram,
+    ProcessCollector,
+)
 
-log = logging.getLogger("exp_platform.requests")
+log = logging.getLogger("exp_platform.log")
 log.setLevel(logging.INFO)
 if not log.hasHandlers():
     log.addHandler(logging.StreamHandler())
+INSTANCE = os.getenv("EXP_INSTANCE") or socket.gethostname()
+
+
+def emit(level: int, event: str, **fields: object) -> None:
+    """Write one JSON line that says which process it came from."""
+    log.log(
+        level,
+        json.dumps(
+            {
+                "time": datetime.now(UTC).isoformat(),
+                "level": logging.getLevelName(level),
+                "service": "exp-platform",
+                "instance": INSTANCE,
+                "pid": os.getpid(),
+                "event": event,
+                **fields,
+            }
+        ),
+    )
+
+
 registry = CollectorRegistry()
+# Resident memory, CPU time and open files of this process.
+ProcessCollector(registry=registry)
 latency = Histogram(
     "experiment_request_seconds",
     "Request time to response headers",
@@ -17,14 +50,26 @@ latency = Histogram(
     registry=registry,
 )
 events = Counter(
-    "experiment_events", "Committed batch outcomes", ["outcome"], registry=registry
+    "experiment_events",
+    "Committed batch outcomes",
+    ["kind", "outcome"],
+    registry=registry,
 )
 retries = Counter(
     "experiment_deadlock_retries", "Retried transactions", registry=registry
 )
+exhausted = Counter(
+    "experiment_retries_exhausted",
+    "Transactions that deadlocked on every attempt",
+    ["operation"],
+    registry=registry,
+)
+# An alert compares values. It cannot see a counter whose first value is 1.
+for name in ("ingestion", "lifecycle"):
+    exhausted.labels(name)
 shed = Counter(
-    "experiment_shed_batches",
-    "Batches refused before they could use a worker",
+    "experiment_shed_requests",
+    "Requests refused to protect the rest, by the limit they hit",
     ["reason"],
     registry=registry,
 )

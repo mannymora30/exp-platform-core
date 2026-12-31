@@ -9,18 +9,26 @@ tests:
         values: 0+6000x40
       - series: experiment_request_seconds_count{route="/v1/exposures:batch",status="2xx"}
         values: 0+600x40
-      - series: experiment_events_total{outcome="accepted"}
+      - series: experiment_events_total{kind="exposures",outcome="accepted"}
         values: 0+60000x40
-      - series: experiment_events_total{outcome="variant_mismatches"}
+      - series: experiment_events_total{kind="exposures",outcome="variant_mismatches"}
         values: 0+60x40
-      - series: experiment_events_total{outcome="rejected"}
+      - series: experiment_events_total{kind="exposures",outcome="rejected"}
         values: 0+600x40
+      - series: experiment_events_total{kind="conversions",outcome="accepted"}
+        values: 0+6000x40
       - series: experiment_pool_used
         values: 4x40
+      - series: up{job="exp-platform",instance="a"}
+        values: 1x40
     alert_rule_test:
       - {eval_time: 35m, alertname: ServiceFailing}
+      - {eval_time: 35m, alertname: InstanceDown}
+      - {eval_time: 35m, alertname: InstanceFailing}
+      - {eval_time: 35m, alertname: ExposuresMissing}
       - {eval_time: 35m, alertname: BatchesShed}
       - {eval_time: 35m, alertname: UnknownKeys}
+      - {eval_time: 35m, alertname: RetriesExhausted}
       - {eval_time: 35m, alertname: ConnectionsNearlyExhausted}
       - {eval_time: 35m, alertname: VariantsDisagree}
       - {eval_time: 35m, alertname: EventsRejected}
@@ -32,7 +40,7 @@ tests:
         values: 0+600x40
       - series: experiment_request_seconds_count{route="/v1/exposures:batch",status="5xx"}
         values: 0+300x40
-      - series: experiment_shed_batches_total{reason="batch_slots"}
+      - series: experiment_shed_requests_total{reason="batch_slots"}
         values: 0+300x40
     alert_rule_test:
       - {eval_time: 35m, alertname: ServiceFailing}
@@ -72,15 +80,24 @@ tests:
   - name: wrong variants, broken events and a wrong key each open a ticket
     interval: 1m
     input_series:
-      - series: experiment_events_total{outcome="accepted"}
+      - series: experiment_events_total{kind="exposures",outcome="accepted"}
         values: 0+6000x40
-      - series: experiment_events_total{outcome="variant_mismatches"}
+      - series: experiment_events_total{kind="exposures",outcome="variant_mismatches"}
         values: 0+600x40
-      - series: experiment_events_total{outcome="rejected"}
+      - series: experiment_events_total{kind="exposures",outcome="rejected"}
         values: 0+600x40
-      - series: experiment_shed_batches_total{reason="lookup_slots"}
+      - series: experiment_shed_requests_total{reason="lookup_slots"}
         values: 0+600x40
+      - series: experiment_retries_exhausted_total{operation="lifecycle"}
+        values: 0x25 1x15
     alert_rule_test:
+      - eval_time: 35m
+        alertname: RetriesExhausted
+        exp_alerts:
+          - exp_labels: {severity: ticket, operation: lifecycle}
+            exp_annotations:
+              summary: A transaction deadlocked on every attempt and was given up.
+              runbook: docs/RUNBOOK.md
       - eval_time: 35m
         alertname: VariantsDisagree
         exp_alerts:
@@ -101,4 +118,54 @@ tests:
           - exp_labels: {severity: ticket}
             exp_annotations:
               summary: A client keeps sending batches with a key that is not valid.
+              runbook: docs/RUNBOOK.md
+
+  - name: the alert names the one bad instance, and does not blame a busy one
+    interval: 1m
+    input_series:
+      - series: experiment_request_seconds_count{instance="good",route="/v1/assignments",status="2xx"}
+        values: 0+6000x40
+      - series: experiment_request_seconds_count{instance="busy",route="/v1/exposures:batch",status="2xx"}
+        values: 0+600x40
+      - series: experiment_request_seconds_count{instance="busy",route="/v1/exposures:batch",status="5xx"}
+        values: 0+300x40
+      - series: experiment_shed_requests_total{instance="busy",reason="batch_slots"}
+        values: 0+300x40
+      - series: experiment_request_seconds_count{instance="bad",route="/v1/assignments",status="2xx"}
+        values: 0+60x40
+      - series: experiment_request_seconds_count{instance="bad",route="/v1/assignments",status="5xx"}
+        values: 0+30x40
+      - series: up{job="exp-platform",instance="gone"}
+        values: 1x20 0x20
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: InstanceFailing
+        exp_alerts:
+          - exp_labels: {severity: page, instance: bad}
+            exp_annotations:
+              summary: One process fails more than 5% of its requests.
+              runbook: docs/RUNBOOK.md
+      - eval_time: 35m
+        alertname: InstanceDown
+        exp_alerts:
+          - exp_labels: {severity: page, instance: gone, job: exp-platform}
+            exp_annotations:
+              summary: One process does not answer its metrics endpoint.
+              runbook: docs/RUNBOOK.md
+
+  - name: purchases without exposures open a ticket, whether they stopped or never came
+    interval: 1m
+    input_series:
+      - series: experiment_events_total{kind="conversions",outcome="accepted"}
+        values: 0+60x90
+      - series: experiment_events_total{kind="exposures",outcome="accepted"}
+        values: 0+600x30 18000x60
+    alert_rule_test:
+      - {eval_time: 35m, alertname: ExposuresMissing}
+      - eval_time: 85m
+        alertname: ExposuresMissing
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Purchases arrive but no exposures do.
               runbook: docs/RUNBOOK.md

@@ -38,9 +38,7 @@ class Admission:
     @staticmethod
     def _shed(request: Request, reason: str) -> Response:
         ops.shed.labels(reason).inc()
-        busy = response(request, 503, "ingest-busy")
-        busy.headers["Retry-After"] = "1"
-        return busy
+        return response(request, 503, "ingest-busy")
 
     async def refuse(self, request: Request) -> Response | None:
         """Return a refusal, or None after taking a batch slot."""

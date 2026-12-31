@@ -42,7 +42,7 @@ def batches_full(client: TestClient) -> Iterator[None]:
 def shed(reason: str) -> float:
     return (
         ops.registry.get_sample_value(
-            "experiment_shed_batches_total", {"reason": reason}
+            "experiment_shed_requests_total", {"reason": reason}
         )
         or 0
     )
@@ -64,7 +64,7 @@ def test_busy_batches_keep_their_route(
     logged = [
         json.loads(r.getMessage())
         for r in caplog.records
-        if r.name == "exp_platform.requests"
+        if r.name == "exp_platform.log"
     ]
     assert [r["route"] for r in logged if r["status"] == 503] == [EXP]
     assert shed("batch_slots") == before + 1

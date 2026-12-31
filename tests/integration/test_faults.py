@@ -136,8 +136,9 @@ def unavailable(reply: Any) -> None:
     ("moment", "action", "committed"),
     [
         (b"INSERT INTO", "cut", False),
-        (b"COMMIT", "cut", False),
-        (b"COMMIT", "swallow", True),
+        # With its final zero byte, or BEGIN ... READ COMMITTED would match.
+        (b"COMMIT\0", "cut", False),
+        (b"COMMIT\0", "swallow", True),
     ],
 )
 def test_a_retry_is_safe_wherever_the_connection_dies(
@@ -163,16 +164,23 @@ def test_a_retry_is_safe_wherever_the_connection_dies(
     assert stored(db, table) == ids
 
 
-def test_outage_and_recovery(service: TestClient, proxy: Proxy, db: Engine) -> None:
+def test_outage_and_recovery(
+    service: TestClient, proxy: Proxy, db: Engine, admin: dict[str, str]
+) -> None:
     body = {"items": [item()]}
     assign = {"unit_id": "visitor-11", "experiments": ["ranking-v1"]}
     assert service.post(EXP, json=body).json()["accepted"] == 1
+    assert service.get("/metrics", headers=admin).status_code == 200
     proxy.stop()
     for _ in range(12):
         unavailable(service.post(EXP, json={"items": [item()]}))
         unavailable(service.post("/v1/assignments", json=assign))
     assert service.get("/healthz").status_code == 200
     assert service.get("/readyz").status_code == 503
+    # The key that scraped before the outage still does. Nothing else gets in.
+    seen = service.get("/metrics", headers=admin)
+    assert 'route="/readyz",status="5xx"' in seen.text
+    unavailable(service.get("/metrics"))
     assert len(stored(db)) == 1
     proxy.up = True
     # No restart and no waiting: more failures than slots, and none leaked.
@@ -180,6 +188,11 @@ def test_outage_and_recovery(service: TestClient, proxy: Proxy, db: Engine) -> N
     assert service.post(EXP, json=body).json()["duplicate"] == 1
     assert service.post(EXP, json={"items": [item()]}).json()["accepted"] == 1
     assert service.post("/v1/assignments", json=assign).status_code == 200
+    with db.begin() as conn:
+        conn.exec_driver_sql("UPDATE api_keys SET revoked_at = clock_timestamp()")
+    assert service.get("/metrics", headers=admin).status_code == 401
+    proxy.stop()
+    unavailable(service.get("/metrics", headers=admin))
 
 
 def test_lock_timeout_releases_everything(service: TestClient, db: Engine) -> None:

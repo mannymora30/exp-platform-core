@@ -3,15 +3,13 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
-from psycopg.errors import DeadlockDetected
 from sqlalchemy import Connection, Engine, RowMapping, func, select
 from sqlalchemy.dialects.postgresql import Range, aggregate_order_by
-from sqlalchemy.exc import DBAPIError
 
 from exp_platform.db.tables import audit, experiments, layers, metrics, variants
+from exp_platform.db.transactions import run
 from exp_platform.domain.assignment import Experiment, State, Variant
 from exp_platform.domain.lifecycle import Command, Conflict, edit_action, transition
-from exp_platform.operations import retries
 
 
 class Missing(Exception):
@@ -215,16 +213,11 @@ def change(
     actor: UUID,
     modification: Command | dict[str, Any],
 ) -> Record:
-    attempts = 3
-    for attempt in range(1, attempts + 1):
-        try:
-            with engine.begin() as conn:
-                return _change(conn, key, version, actor, modification)
-        except DBAPIError as exc:
-            if not isinstance(exc.orig, DeadlockDetected) or attempt == attempts:
-                raise
-            retries.inc()
-    raise AssertionError("unreachable retry limit")
+    return run(
+        engine,
+        "lifecycle",
+        lambda conn: _change(conn, key, version, actor, modification),
+    )
 
 
 def _change(

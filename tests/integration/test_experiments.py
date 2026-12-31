@@ -166,15 +166,12 @@ def test_failed_audit_rolls_back_parent_and_children(
         entries = [
             json.loads(r.getMessage())
             for r in caplog.records
-            if r.name == "exp_platform.api.errors"
+            if r.name == "exp_platform.log" and "database_error" in r.getMessage()
         ]
-        assert entries == [
-            {
-                "event": "database_error",
-                "request_id": result.headers["x-request-id"],
-                "sqlstate": "23514",
-            }
-        ]
+        assert len(entries) == 1
+        assert entries[0]["request_id"] == result.headers["x-request-id"]
+        assert entries[0]["sqlstate"] == "23514"
+        assert entries[0]["error"] == "CheckViolation"
         assert "force_failure" not in caplog.text and "ranking-v1" not in caplog.text
         assert result.headers["content-type"] == "application/problem+json"
         assert "force_failure" not in result.text and "INSERT" not in result.text

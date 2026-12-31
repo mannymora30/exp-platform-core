@@ -4,22 +4,20 @@ import json
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
-from time import sleep
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
-from psycopg.errors import DeadlockDetected
 from pydantic import Field, ValidationError
 from sqlalchemy import Connection, Engine, text
-from sqlalchemy.exc import DBAPIError
 
 from exp_platform.api.dependencies import DB, Ingest
 from exp_platform.api.errors import problems
 from exp_platform.api.schemas import Currency, Input, Key, Unit
 from exp_platform.db.repositories import configurations
+from exp_platform.db.transactions import run
 from exp_platform.domain.assignment import assign
-from exp_platform.operations import events, retries
+from exp_platform.operations import events
 
 router = APIRouter(prefix="/v1", responses=problems(400, 401, 403, 413, 422, 500, 503))
 Kind = Literal["exposures", "conversions"]
@@ -180,19 +178,12 @@ def store(
 
 def process_batch(db: Engine, body: Envelope, kind: Kind) -> Counts:
     rows, errors = prepare(body.items, kind)
-    for attempt in range(3):
-        try:
-            with db.begin() as conn:
-                result = store(conn, kind, rows, errors, len(body.items))
-            for name in ("accepted", "duplicate", "rejected", "variant_mismatches"):
-                events.labels(name).inc(getattr(result, name) or 0)
-            return result
-        except DBAPIError as exc:
-            if not isinstance(exc.orig, DeadlockDetected) or attempt == 2:
-                raise
-            retries.inc()
-            sleep(0.005 * 2**attempt)
-    raise AssertionError("unreachable retry limit")
+    result = run(
+        db, "ingestion", lambda conn: store(conn, kind, rows, errors, len(body.items))
+    )
+    for name in ("accepted", "duplicate", "rejected", "variant_mismatches"):
+        events.labels(kind, name).inc(getattr(result, name) or 0)
+    return result
 
 
 @router.post("/exposures:batch", response_model_exclude_none=True)
