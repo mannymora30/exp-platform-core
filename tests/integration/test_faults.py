@@ -214,8 +214,8 @@ def test_revoking_a_key_never_splits_a_batch(
     batch = {"items": [item() for _ in range(40)]}
     key = next(k["id"] for k in inventory(db) if k["scope"] == "ingest")
     waiting = (
-        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
-        " AND query LIKE '%%INSERT INTO exposures%%' AND datname = current_database()"
+        "SELECT count(*) FROM pg_locks WHERE NOT granted"
+        " AND relation = 'exposures'::regclass"
     )
     with ThreadPoolExecutor(1) as pool:
         with db.begin() as conn:

@@ -283,9 +283,9 @@ def test_a_reused_id_with_different_content_is_reported(
     start(client)
     view, sale = item(), buy(amount_minor=500)
     for path, first in ((EXP, view), (BUY, sale)):
-        send = {"json": {"items": [first]}, "headers": ingest}
-        assert client.post(path, **send).json()["accepted"] == 1
-        assert client.post(path, **send).json()["duplicate"] == 1
+        for outcome in ("accepted", "duplicate"):
+            reply = client.post(path, json={"items": [first]}, headers=ingest)
+            assert reply.json()[outcome] == 1
     changed: list[tuple[str, dict[str, Any]]] = [
         (EXP, {**view, "unit_id": "someone-else"}),
         (EXP, {**view, "variant": "control"}),
@@ -293,9 +293,9 @@ def test_a_reused_id_with_different_content_is_reported(
         (BUY, {**sale, "unit_id": "someone-else"}),
     ]
     for path, row in changed:
-        reply = client.post(path, json={"items": [row]}, headers=ingest).json()
-        assert (reply["accepted"], reply["duplicate"], reply["rejected"]) == (0, 0, 1)
-        assert reply["errors"] == [{"index": 0, "reason": "event_id_conflict"}]
+        data = client.post(path, json={"items": [row]}, headers=ingest).json()
+        assert (data["accepted"], data["duplicate"], data["rejected"]) == (0, 0, 1)
+        assert data["errors"] == [{"index": 0, "reason": "event_id_conflict"}]
     # A ramp may change the variant we expect, but not what the client sent.
     assert client.patch(PATH, json={"version": 3, "traffic_bps": 9000}).is_success
     again = client.post(EXP, json={"items": [view]}, headers=ingest).json()
