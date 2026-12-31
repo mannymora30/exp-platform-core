@@ -53,11 +53,18 @@ the important ones, and lists [suspicions that were not true](FAILURES.md#suspec
 | Tool | Covered | Result |
 |---|---|---|
 | pip-audit | Every locked dependency | 6 advisories before the upgrade, none after |
-| gitleaks 8.24.3 | Every commit on every branch | Nothing found |
-| bandit | `src`, `dashboard`, `scripts`, `pipelines` | Low notes, and one warning about SQL built from a string. It joins fixed text only, never request data. |
+| gitleaks 8.24.3 | 97 commits, all branches | Nothing found |
+| bandit | `src`, `dashboard`, `scripts`, `pipelines`, `benchmarks` | Low notes, and two warnings about SQL built from a string. Both join fixed text only, never request data. |
+| trivy | The container image | None critical. 54 high ones in Debian's own packages, none with a fix available. None in the Python packages. |
 
-No scanner proves that a program is safe, and nobody outside the project has tested it. The
-container image was not scanned. CI pins its actions by version tag, not by commit.
+All were run by hand on December 31, 2026. No scanner proves that a program is safe, and
+nobody outside the project has tested it. CI pins its actions by version tag, not by commit.
+
+## Do the tests notice?
+
+24 deliberate bugs were planted in the changed code, one at a time. Four survived the
+first round. Two were real gaps and got a test, one showed a comparison that was not needed and
+was removed, and one had changed a documented limit, which is now checked too.
 
 ## Open, and accepted for now
 

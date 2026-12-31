@@ -162,6 +162,7 @@ def test_body_memory_is_given_back(client: TestClient) -> None:
 def test_a_stalled_upload_is_ended(db: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
     from exp_platform.api import bodies
 
+    assert bodies.MAX_SECONDS == 10  # Promised in docs/API.md.
     monkeypatch.setattr(bodies, "MAX_SECONDS", 0.05)
     sent: list[Message] = []
 
