@@ -52,16 +52,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
-      - run: uv run --no-sync python -m benchmarks.service
       - &before
         name: Check out the code to compare with
         run: |
           git worktree add ../before ee71ba893cda7cdd8d82ba9d8418e568e5a56023
           rm -r ../before/benchmarks && cp -r benchmarks ../before/benchmarks
-      - name: The same benchmark on that code
+      - name: The code before
         run: |
           cd ../before
-          PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.service
+          PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.service --skip-variant
+      - run: uv run --no-sync python -m benchmarks.service
 
   mixed:
     runs-on: ubuntu-latest
@@ -75,7 +75,7 @@ jobs:
       - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
       - run: uv run --no-sync python -m benchmarks.mixed
       - *before
-      - name: The same benchmark on that code
+      - name: The code before
         run: |
           cd ../before
           PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.mixed --label before --rounds 2

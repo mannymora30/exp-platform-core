@@ -180,6 +180,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exposures", type=int, default=1_000_000)
     parser.add_argument("--seconds", type=int, default=10)
+    parser.add_argument("--skip-variant", action="store_true")
     args = parser.parse_args()
     rates = [100, 200, 300, 400, 500, 550, 600, 650, 700, 800, 900, 1000, 1500, 2000]
     batch_rates = [5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 160, 200]
@@ -190,7 +191,7 @@ def main() -> None:
         with serve(engine, "exp_platform.main:create_app") as bench:
             bench.run(bench.assignments(200), 50, "warm-up")
             bench.run(bench.batches(50), 5, "warm-up")
-            print("\n== assignment, every key checked in PostgreSQL")
+            print("\n== assignment")
             bench.ladder(bench.assignments, rates, "assignment", args.seconds)
             print("\n== reports, idle service")
             summary("report", asyncio.run(bench.reports(args.seconds)))
@@ -228,8 +229,10 @@ def main() -> None:
             bad, good, times = asyncio.run(attacked())
             print(f"invalid     {bad.line()}\nvalid       {good.line()}")
             summary("pause", times)
-        print("\n== assignment, keys cached for 5 seconds (experiment only)")
-        with serve(engine, "benchmarks.variants:cached_keys") as bench:
+        if args.skip_variant:
+            return
+        print("\n== assignment from 5 second old memory (rejected design)")
+        with serve(engine, "benchmarks.variants:remembered") as bench:
             bench.run(bench.assignments(200), 50, "warm-up")
             bench.ladder(bench.assignments, rates, "assignment", args.seconds)
 

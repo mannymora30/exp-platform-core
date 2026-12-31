@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Request
-from sqlalchemy import Connection
+from sqlalchemy import Connection, Engine
 
 from exp_platform.api.dependencies import DB, Token, permit
 from exp_platform.api.errors import problems
@@ -29,17 +29,23 @@ class Configurations:
         return record
 
 
+def current(
+    request: Request, db: Engine, token: str, wanted: list[str]
+) -> list[Record]:
+    cache: Configurations = request.app.state.configurations
+    # A single statement needs no BEGIN and ROLLBACK, which are round trips.
+    with db.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        principal, latest = authenticate_with_versions(conn, token, wanted)
+        permit(request, principal, "ingest")
+        if any(key not in latest for key in wanted):
+            raise Missing
+        return [cache.load(conn, key, latest[key]) for key in wanted]
+
+
 @router.post("/assignments", responses=problems(400, 401, 403, 404, 413, 422, 500, 503))
 def assignments(body: Assignment, request: Request, db: DB, token: Token) -> Decisions:
-    cache: Configurations = request.app.state.configurations
-    with db.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        principal, latest = authenticate_with_versions(conn, token, body.experiments)
-        permit(request, principal, "ingest")
-        if any(key not in latest for key in body.experiments):
-            raise Missing
-        records = [cache.load(conn, key, latest[key]) for key in body.experiments]
     result = []
-    for record in records:
+    for record in current(request, db, token, body.experiments):
         decision = assign(record.config, body.unit_id)
         result.append(
             AssignmentResult(
