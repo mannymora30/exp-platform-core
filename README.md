@@ -18,7 +18,8 @@ Both experiments test the **same change, which truly lifts conversion by 20%**. 
 right, the new page sends some buyers to checkout before their exposure event is
 delivered, so its successes go missing. The change now looks like a **40% loss with
 p < 0.00000001**, and a plain dashboard would tell you to kill it. This one notices that
-the groups are the wrong size, blocks the result and says why.
+the groups are the wrong size, blocks the result and says why. Over 300 simulated runs of
+this bug, the false loss appeared every time and [the check caught 96%](tests/statistical/test_tracking_bug.py).
 
 ## Try it
 

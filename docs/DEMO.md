@@ -31,7 +31,8 @@ and can take a minute. The example uses the Dash development server.
    but the new page sends 60% of its buyers to checkout before their exposure
    event is delivered. The report shows a large, highly significant loss. Only
    the sample ratio check reveals that the data is wrong. In 300 simulated runs
-   of this scenario, the false loss appeared and was caught every time.
+   of this scenario, the false loss appeared every time and the check caught 289 of
+   them, or 96% (`tests/statistical/test_tracking_bug.py`). A lucky split hid the rest.
 3. Enter today's conversion and the smallest lift worth finding, and read how
    many users that needs. Create a draft with a new lowercase slug. Start at 10% traffic,
    ramp to 50%, pause, start again and stop. Refresh after a conflict.
