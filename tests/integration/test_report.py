@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from oracle import View
 from sqlalchemy import Engine, create_engine
-from test_events import PATH, start
+from test_events import BUY, EXP, PATH, buy, item, start
 from test_totals import calculate
 
 from exp_platform.db.results import aggregate
@@ -92,3 +92,21 @@ def test_sample_size_endpoint(client: TestClient, ingest: dict[str, str]) -> Non
         {"variants": "21"},
     ):
         assert client.get(url, params={**good, **bad}).status_code == 422
+
+
+def test_missing_exposures_are_reported_even_when_nothing_else_looks_wrong(
+    client: TestClient, db: Engine, ingest: dict[str, str]
+) -> None:
+    start(client)
+    empty = client.get(PATH + "/results").json()
+    assert empty["buyers_without_exposure"] == 0
+    assert "buyers_without_exposure" not in empty["warnings"]
+    sales = [buy(unit_id=f"u{i}", amount_minor=100) for i in range(30)]
+    assert client.post(BUY, json={"items": sales * 2}, headers=ingest).is_success
+    # Every exposure is missing. Zero users must not pass for a quiet experiment.
+    lost = client.get(PATH + "/results").json()
+    assert lost["exposed_units"] == 0 and lost["buyers_without_exposure"] == 30
+    assert "buyers_without_exposure" in lost["warnings"]
+    views = [item(unit_id=f"u{i}", variant="new") for i in range(30)]
+    assert client.post(EXP, json={"items": views}, headers=ingest).is_success
+    assert client.get(PATH + "/results").json()["buyers_without_exposure"] == 0

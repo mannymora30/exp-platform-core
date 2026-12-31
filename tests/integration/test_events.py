@@ -274,3 +274,29 @@ def test_real_deadlock_replay(
             conn.exec_driver_sql("DROP TRIGGER cycle ON conversions")
             conn.exec_driver_sql("DROP FUNCTION cycle()")
             conn.exec_driver_sql("DROP SEQUENCE cycle_attempt")
+
+
+def test_a_reused_id_with_different_content_is_reported(
+    client: TestClient, ingest: dict[str, str]
+) -> None:
+    """Calling it a duplicate would lose the second event without a trace."""
+    start(client)
+    view, sale = item(), buy(amount_minor=500)
+    for path, first in ((EXP, view), (BUY, sale)):
+        send = {"json": {"items": [first]}, "headers": ingest}
+        assert client.post(path, **send).json()["accepted"] == 1
+        assert client.post(path, **send).json()["duplicate"] == 1
+    changed: list[tuple[str, dict[str, Any]]] = [
+        (EXP, {**view, "unit_id": "someone-else"}),
+        (EXP, {**view, "variant": "control"}),
+        (BUY, {**sale, "amount_minor": 501}),
+        (BUY, {**sale, "unit_id": "someone-else"}),
+    ]
+    for path, row in changed:
+        reply = client.post(path, json={"items": [row]}, headers=ingest).json()
+        assert (reply["accepted"], reply["duplicate"], reply["rejected"]) == (0, 0, 1)
+        assert reply["errors"] == [{"index": 0, "reason": "event_id_conflict"}]
+    # A ramp may change the variant we expect, but not what the client sent.
+    assert client.patch(PATH, json={"version": 3, "traffic_bps": 9000}).is_success
+    again = client.post(EXP, json={"items": [view]}, headers=ingest).json()
+    assert again["duplicate"] == 1
