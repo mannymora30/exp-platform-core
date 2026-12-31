@@ -4,6 +4,27 @@ What a review of the finished service looked for, what it found, and what is sti
 open. Baseline: `ee71ba8`. Suspicions were tested on that code first. A finding counts as
 confirmed only if a test failed because of it.
 
+## How I tested the service
+
+**Manuel “Manny” Almanzar, project owner and reviewer.** I directed the testing
+and reviewed the results. I wanted to know what would happen when two servers
+disagreed, a client lost a reply, or a report looked convincing for the wrong reasons.
+
+- **Pause across two servers.** With a five-second cache, all 113 requests that
+  started after a confirmed pause still received assignments. The fix checks
+  the configuration version in PostgreSQL. The [regression test](../tests/integration/test_instances.py)
+  requires zero assignments for requests that begin and end inside a pause.
+  [Mixed traffic exposed a second problem](FAILURES.md#12-that-fix-made-mixed-traffic-collapse):
+  the first fix slowed assignments when events arrived at the same time.
+- **Lost reply.** The [retry test](../tests/integration/test_faults.py) drops
+  the reply after PostgreSQL commits. It resends the same 40 event IDs, checks
+  that all 40 are reported as duplicates, and compares the stored IDs with the
+  original batch.
+- **Misleading results.** In [300 seeded trials](../tests/statistical/test_tracking_bug.py),
+  missing exposures made a real lift look like a loss every time. The split
+  check flagged 289 trials. The other 11 show why a balanced split alone
+  cannot prove that tracking is correct.
+
 ## Confirmed and fixed
 
 | # | Severity | Finding on the baseline | Now | Guard |
