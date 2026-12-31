@@ -162,8 +162,7 @@ I co-authored this project with AI tools, which drafted most of the code, tests,
 
 [Setup and tests](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) ·
 [HTTP API](docs/API.md) · [Statistics](docs/STATISTICS.md) ·
-[Runbook](docs/RUNBOOK.md) · [Review](docs/REVIEW.md) ·
-[Hard questions](docs/DEFENSE.md)
+[Runbook](docs/RUNBOOK.md) · [Review](docs/REVIEW.md)
 
 CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, checks the Spark
 job and the alert rules, then builds the Docker demo and clicks through it in Chrome.
