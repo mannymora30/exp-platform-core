@@ -181,6 +181,12 @@ def test_callback() -> None:
         app = dashboard(api)
         browser: Any = app.server.test_client()
         assert secret not in browser.get("/_dash-layout").text
+        # A published port or a rebound domain reaches it by another name.
+        for host in ("10.0.0.5:8050", "attacker.example", "localhost.attacker.example"):
+            reply = browser.get("/_dash-layout", headers={"Host": host})
+            assert reply.status_code == 403
+        local = browser.get("/_dash-layout", headers={"Host": "127.0.0.1:8050"})
+        assert local.status_code == 200
         key = next(iter(app.callback_map))
         cb = app.callback_map[key]
         for index, msg in enumerate(("No experiments", "API unavailable", "Conflict")):
@@ -201,3 +207,13 @@ def test_callback() -> None:
             assert msg in result.text and secret not in result.text
             # An error must leave the selected experiment alone.
             assert ("pick" in result.get_json()["response"]) == (mode == 0)
+
+
+def test_demo_refuses_an_ordinary_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dashboard.demo import main
+
+    # Nothing listens there. Reaching for the database would fail differently.
+    url = "postgresql+psycopg://nobody@127.0.0.1:1/shop"
+    monkeypatch.setenv("EXP_DATABASE_URL", url)
+    with pytest.raises(SystemExit, match="synthetic"):
+        main()

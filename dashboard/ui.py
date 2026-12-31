@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx
 from dash import Dash, Input, Output, State, ctx, dcc, html, no_update
+from flask import abort, request
 
 Row = dict[str, Any]
 SLUG = re.compile("[a-z][a-z0-9_-]{0,63}")
@@ -291,6 +292,18 @@ def render(d: Row, state: str, traffic: int) -> Any:
 
 def dashboard(api: httpx.Client) -> Dash:
     app = Dash(__name__, title="Experiment desk", update_title="Loading…")
+
+    def local_only() -> None:
+        """Refuse any address but this machine's own.
+
+        The console has no login. If its port is ever published by mistake, or a
+        web page points its own domain at 127.0.0.1, the name in the request
+        gives it away.
+        """
+        if request.host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+            abort(403)
+
+    app.server.before_request(local_only)
 
     app.layout = html.Main(
         [

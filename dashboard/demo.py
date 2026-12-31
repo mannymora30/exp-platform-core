@@ -11,6 +11,7 @@ import httpx
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from sqlalchemy.engine import make_url
 
 from dashboard.ui import Row, change, create, dashboard, plan
 from exp_platform.config import database
@@ -100,6 +101,9 @@ def seed(admin: httpx.Client, client: httpx.Client) -> None:
 
 
 def main() -> None:
+    name = make_url(os.environ["EXP_DATABASE_URL"]).database or ""
+    if "demo" not in name:
+        raise SystemExit("Refusing to add synthetic data: the database is not a demo.")
     command.upgrade(Config("alembic.ini"), "head")
     db = database()
     admin_key = bootstrap(db)
