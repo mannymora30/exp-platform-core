@@ -14,8 +14,8 @@ trivy() {
 trivy image --quiet --download-db-only
 trivy version
 
-debian='s/^FROM .*alpine$/FROM python:3.12-slim/
-s/^RUN apk upgrade.*$/RUN apt-get update -qq \&\& apt-get upgrade -qq -y/'
+debian='s/python:3.12-alpine/python:3.12-slim/
+s/apk upgrade --no-cache/apt-get update -qq \&\& apt-get upgrade -qq -y/'
 
 for base in alpine debian; do
   sed "$([ $base = debian ] && echo "$debian")" Dockerfile |

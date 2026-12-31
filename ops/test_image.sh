@@ -14,6 +14,7 @@ COPY --from=postgres:16-alpine /usr/local/lib/libpq.so.5 /usr/local/lib/
 COPY --from=postgres:16-alpine /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
   /usr/local/bin/createdb /usr/local/bin/vacuumdb /usr/local/bin/
 RUN pg_dump --version && pg_restore --version && createdb --version && vacuumdb --version
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 RUN uv sync --locked --extra demo --extra dev --no-editable
 USER 10001:10001
 EOF
