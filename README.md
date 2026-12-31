@@ -12,13 +12,13 @@ winner until the data earns it.
 
 | The change works | The same change, with a tracking bug |
 |---|---|
-| ![A finished experiment with improved conversion and revenue](docs/healthy.png) | ![The same change appears to be a large loss, and the result is blocked](docs/broken.png) |
+| ![A finished experiment with improved conversion and revenue](docs/healthy.png) | ![The same change appears to be a large loss, and the dashboard says do not use it](docs/broken.png) |
 
 Both experiments test the **same change, which truly lifts conversion by 20%**. On the
 right, the new page sends some buyers to checkout before their exposure event is
 delivered, so its successes go missing. The change now looks like a **40% loss with
 p < 0.00000001**, and a plain dashboard would tell you to kill it. This one notices that
-the groups are the wrong size, blocks the result and says why. Over 300 simulated runs of
+the groups are the wrong size, marks the result "Do not use" and says why. Over 300 simulated runs of
 this bug, the false loss appeared every time and [the check caught 96%](tests/statistical/test_tracking_bug.py).
 
 ## Try it
@@ -42,10 +42,10 @@ counts, [the page of ten real failures](docs/FAILURES.md), and
 | Step | What you get |
 |---|---|
 | **Plan** | How many users the test needs to find the smallest lift you care about |
-| **Launch** | Draft, start, ramp, pause and stop, with a full audit trail. Two experiments can never claim the same users. |
+| **Launch** | Draft, start, ramp, pause and stop, with an audit record of every change. Experiments in the same layer never share users. |
 | **Assign** | The same user always gets the same variant, with no write to the database |
 | **Collect** | Batches that can be resent safely and are acknowledged only after they are stored |
-| **Decide** | Conversion and revenue with intervals, and checks that block a result that cannot be trusted |
+| **Decide** | Conversion and revenue with intervals, and checks that mark a result as unusable when the data cannot be trusted |
 | **Operate** | Metrics, [tested alert rules](ops/alerts.yml), a [runbook](docs/RUNBOOK.md) and overload protection |
 
 ## How it works
@@ -60,8 +60,8 @@ flowchart LR
     R --> L[Assignment, lifecycle, statistics]
   end
   R --> P[(PostgreSQL)]
-  E[(Raw event files)] --> S[Spark report job]
-  S -.->|same totals as the SQL report| L
+  E[(Raw event files)] --> S[Spark report job, run separately]
+  S --> T[(Totals file, same columns as the SQL report)]
 ```
 
 Python 3.11+, FastAPI, PostgreSQL 16, SQLAlchemy Core, SciPy, Plotly Dash, and PySpark
@@ -83,11 +83,11 @@ database and the load generator. [Method, raw output and commands](docs/PERFORMA
 1. **Three independent hashes decide each assignment.** Raising traffic only adds
    users. Nobody already in the test moves to another variant.
    [assignment.py](src/exp_platform/domain/assignment.py)
-2. **PostgreSQL prevents overlapping experiments,** not application code. An exclusion
-   constraint holds even when two people press start together.
+2. **PostgreSQL prevents overlapping experiments in a layer,** not application code. An
+   exclusion constraint holds even when two people press start together.
    [ARCHITECTURE.md §3](docs/ARCHITECTURE.md)
 3. **Users who buy nothing count as zeros.** Dropping them is the classic bug that
-   makes every result look better. [results.sql](src/exp_platform/db/sql/results.sql)
+   inflates every average. [results.sql](src/exp_platform/db/sql/results.sql)
 4. **Overload is decided before a worker thread is used,** so a flood of events or
    invalid keys cannot block a pause.
    [admission.py](src/exp_platform/api/admission.py)
