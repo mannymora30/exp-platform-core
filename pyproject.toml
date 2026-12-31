@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+spark = ["pyspark==4.0.1"]
 demo = [
     "dash==4.5.2",
     "httpx==0.28.1",
@@ -35,7 +36,7 @@ dev = [
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit", "tests/statistical", "tests/dashboard", "tests/integration"]
 pythonpath = ["."]
 markers = ["benchmark: timing assertions on an isolated host"]
 addopts = "--strict-config --strict-markers"
@@ -50,8 +51,8 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-exclude = ["tests/browser"]
+exclude = ["tests/browser", "tests/spark"]
 files = ["src", "tests", "scripts", "migrations", "dashboard", "benchmarks"]
 
 [tool.setuptools.package-data]
-exp_platform = ["db/sql/*.sql"]
+exp_platform = ["db/sql/*.sql", "py.typed"]

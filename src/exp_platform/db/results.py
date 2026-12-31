@@ -1,8 +1,9 @@
 """Reduce events to the sufficient statistics that inference needs."""
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from sqlalchemy import Connection, select, text
 
@@ -20,21 +21,8 @@ class Totals(TypedDict):
     open: int
 
 
-def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]:
-    """Return totals and the exposure event count. The experiment must exist."""
-    config = conn.execute(
-        select(
-            experiments.c.id,
-            experiments.c.started_at,
-            experiments.c.stopped_at,
-            experiments.c.attribution_seconds,
-        ).where(experiments.c.experiment_key == key)
-    ).one()
-    arms = conn.scalars(
-        select(variants.c.variant_key)
-        .where(variants.c.experiment_id == config.id)
-        .order_by(variants.c.position)
-    )
+def fold(rows: Iterable[Any], arms: Iterable[str]) -> tuple[Totals, int]:
+    """Turn (multi, arm) rows into totals and the number of exposure events."""
     totals = Totals(
         arms={arm: [0, 0, 0, 0] for arm in arms},
         exposed=0,
@@ -43,23 +31,8 @@ def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]
         mismatches=0,
         open=0,
     )
-    # psycopg prepares a statement after five uses. PostgreSQL may then switch to
-    # a generic plan, which cannot see how many rows this experiment has.
-    conn.exec_driver_sql("SET LOCAL plan_cache_mode = force_custom_plan")
-    # Index order already groups the events. Without this the planner sorts every
-    # unit again to form a handful of groups, because it cannot estimate them.
-    conn.exec_driver_sql("SET LOCAL enable_sort = off")
     events = 0
-    for row in conn.execute(
-        QUERY,
-        {
-            "id": config.id,
-            "started_at": config.started_at,
-            "stopped_at": config.stopped_at,
-            "span": timedelta(seconds=config.attribution_seconds),
-            "as_of": now,
-        },
-    ):
+    for row in rows:
         events += int(row.events)
         totals["exposed"] += row.n
         totals["mismatches"] += int(row.mismatches)
@@ -76,6 +49,40 @@ def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]
             ]
             totals["open"] += row.pending
     return totals, events
+
+
+def report_data(conn: Connection, key: str, now: datetime) -> tuple[Totals, int]:
+    """Return totals and the exposure event count. The experiment must exist."""
+    config = conn.execute(
+        select(
+            experiments.c.id,
+            experiments.c.started_at,
+            experiments.c.stopped_at,
+            experiments.c.attribution_seconds,
+        ).where(experiments.c.experiment_key == key)
+    ).one()
+    arms = conn.scalars(
+        select(variants.c.variant_key)
+        .where(variants.c.experiment_id == config.id)
+        .order_by(variants.c.position)
+    ).all()
+    # psycopg prepares a statement after five uses. PostgreSQL may then switch to
+    # a generic plan, which cannot see how many rows this experiment has.
+    conn.exec_driver_sql("SET LOCAL plan_cache_mode = force_custom_plan")
+    # Index order already groups the events. Without this the planner sorts every
+    # unit again to form a handful of groups, because it cannot estimate them.
+    conn.exec_driver_sql("SET LOCAL enable_sort = off")
+    rows = conn.execute(
+        QUERY,
+        {
+            "id": config.id,
+            "started_at": config.started_at,
+            "stopped_at": config.stopped_at,
+            "span": timedelta(seconds=config.attribution_seconds),
+            "as_of": now,
+        },
+    )
+    return fold(rows, arms)
 
 
 def aggregate(conn: Connection, key: str, now: datetime) -> Totals:

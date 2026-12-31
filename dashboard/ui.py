@@ -11,7 +11,20 @@ Row = dict[str, Any]
 SLUG = re.compile("[a-z][a-z0-9_-]{0,63}")
 
 
-def create(api: httpx.Client, key: str, traffic: int = 1000) -> None:
+def plan(api: httpx.Client, rate: float | None, lift: float | None) -> int:
+    """Users needed in total. Both inputs are percentages."""
+    if not rate or not lift:
+        raise ValueError("Enter today's conversion rate and the smallest useful lift.")
+    reply = api.get(
+        "/v1/sample-size",
+        params={"baseline_rate": rate / 100, "relative_lift": lift / 100},
+    )
+    if reply.status_code == 422:
+        raise ValueError("That rate and lift cannot be tested. Try other values.")
+    return int(reply.raise_for_status().json()["planned_sample_size"])
+
+
+def create(api: httpx.Client, key: str, planned: int, traffic: int = 1000) -> None:
     if not SLUG.fullmatch(key):
         raise ValueError("Use a lowercase key beginning with a letter.")
     layer = "layer-" + uuid4().hex
@@ -29,7 +42,7 @@ def create(api: httpx.Client, key: str, traffic: int = 1000) -> None:
                 {"key": "new", "weight_bps": 5000},
             ],
             "metrics": ["conversion_rate", "revenue_per_user"],
-            "planned_sample_size": 1500,
+            "planned_sample_size": planned,
             "attribution_seconds": 30,
             "currency": "USD",
         },
@@ -285,13 +298,26 @@ def dashboard(api: httpx.Client) -> Dash:
                             html.H1("Experiment desk"),
                         ]
                     ),
+                ]
+            ),
+            html.Section(
+                [
+                    html.Small("PLAN AN EXPERIMENT"),
                     html.Div(
                         [
                             dcc.Input(id="name", placeholder="new-experiment"),
+                            html.Span("Conversion today"),
+                            html.Div(dcc.Input(id="base", type="number", value=5)),
+                            html.Span("%"),
+                            html.Span("Smallest useful lift"),
+                            html.Div(dcc.Input(id="lift", type="number", value=10)),
+                            html.Span("%"),
+                            html.Strong(id="plan"),
                             html.Button("Create draft", id="create"),
                         ]
                     ),
-                ]
+                ],
+                className="launch",
             ),
             html.Div(
                 [
@@ -330,16 +356,18 @@ def dashboard(api: httpx.Client) -> Dash:
             for a in ("create", "refresh", "start", "pause", "stop", "ramp")
         ],
         State("name", "value"),
+        State("base", "value"),
+        State("lift", "value"),
         State("pct", "value"),
         State("version", "data"),
     )
     def update(key: str | None, *args: Any) -> tuple[Any, ...]:
-        name, percent, previous = args[-3:]
+        name, base, lift, percent, previous = args[-5:]
         action = ctx.triggered_id
         choices: list[str] = []
         try:
             if action == "create":
-                create(api, name or "")
+                create(api, name or "", plan(api, base, lift))
                 key = name
             elif action in ("start", "pause", "stop", "ramp"):
                 if not previous or key != previous["key"] or not key:
@@ -392,5 +420,14 @@ def dashboard(api: httpx.Client) -> Dash:
         # Emptying the options would clear the selection, which reruns this
         # callback and wipes the message before anyone can read it.
         return None, None, msg, choices or no_update, no_update
+
+    @app.callback(
+        Output("plan", "children"), Input("base", "value"), Input("lift", "value")
+    )
+    def estimate(base: float | None, lift: float | None) -> str:
+        try:
+            return f"Needs {plan(api, base, lift):,} users"
+        except (ValueError, httpx.HTTPError):
+            return "No sample size for these values"
 
     return app

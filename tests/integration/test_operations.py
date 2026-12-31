@@ -1,4 +1,6 @@
 import json
+import re
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -109,3 +111,18 @@ def test_timeout_config() -> None:
             assert conn.exec_driver_sql("show statement_timeout").scalar_one() == "10s"
     finally:
         engine.dispose()
+
+
+def test_alerts_only_use_metrics_that_exist() -> None:
+    from exp_platform import operations
+
+    exported = {
+        family.name + suffix
+        for family in operations.registry.collect()
+        for suffix in {
+            "counter": ("_total",),
+            "histogram": ("_count", "_sum", "_bucket"),
+        }.get(family.type, ("",))
+    }
+    used = set(re.findall(r"experiment_\w+", Path("ops/alerts.yml").read_text()))
+    assert used and used <= exported

@@ -68,3 +68,27 @@ def test_snapshot_time_is_utc(
     finally:
         abroad.dispose()
     assert stamp.endswith("Z")
+
+
+def test_sample_size_endpoint(client: TestClient, ingest: dict[str, str]) -> None:
+    url = "/v1/sample-size"
+    good = {"baseline_rate": "0.1", "relative_lift": "0.2"}
+    assert client.get(url, params=good).json() == {
+        "baseline_rate": 0.1,
+        "relative_lift": 0.2,
+        "variants": 2,
+        "users_per_variant": 3841,
+        "planned_sample_size": 7682,
+        "alpha": 0.05,
+        "power": 0.8,
+    }
+    assert client.get(url, params=good, headers=ingest).status_code == 403
+    for bad in (
+        {"relative_lift": "0"},
+        {"relative_lift": "9.5"},
+        {"relative_lift": "nan"},
+        {"baseline_rate": "0"},
+        {"baseline_rate": "nan"},
+        {"variants": "21"},
+    ):
+        assert client.get(url, params={**good, **bad}).status_code == 422

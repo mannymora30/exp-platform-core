@@ -12,7 +12,7 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 
-from dashboard.ui import Row, change, create, dashboard
+from dashboard.ui import Row, change, create, dashboard, plan
 from exp_platform.config import database
 from exp_platform.db.keys import bootstrap, issue
 
@@ -34,14 +34,16 @@ def send(api: httpx.Client, kind: str, rows: list[Row]) -> None:
 
 
 def seed(admin: httpx.Client, client: httpx.Client) -> None:
+    # Plan for the effect the demo plants, then collect exactly that many users.
+    users = plan(admin, 30, 20)
     for key in (GOOD, BROKEN):
-        create(admin, key, 10000)
+        create(admin, key, users, 10000)
         change(admin, key, "start", 1, 100)
     views: list[Row] = []
     sales: list[Row] = []
     rng = Random(182)
     dropped = 0
-    for i in range(1800):
+    for i in range(users):
         uid = f"shopper-{i}"
         data = (
             client.post(

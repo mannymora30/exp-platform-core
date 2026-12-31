@@ -56,16 +56,22 @@ def main(out: Path) -> None:
         page.wait_for_timeout(1_000)
         page.screenshot(path=out / "broken.png", full_page=True)
 
+        page.locator("#base").fill("30")
+        page.locator("#lift").fill("20")
+        expect(page.get_by_text("Needs 1,926 users")).to_be_visible()
         page.locator("#name").fill("walkthrough")
         page.locator("#create").click()
         expect(page.get_by_text("Version 1")).to_be_visible()
+        expect(page.get_by_text("0/1,926")).to_be_visible()
         for version, button in enumerate(
             ("start", "ramp", "pause", "start", "stop"), 2
         ):
             act(page, button, version)
         browser.close()
         assert not errors, errors
-    print("walkthrough passed: create, start, ramp, pause, resume, stop, conflict")
+    print(
+        "walkthrough passed: plan, create, start, ramp, pause, resume, stop, conflict"
+    )
 
 
 if __name__ == "__main__":

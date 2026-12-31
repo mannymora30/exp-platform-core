@@ -1,0 +1,104 @@
+# promtool test rules ops/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: a healthy service is quiet
+    interval: 1m
+    input_series:
+      - series: experiment_request_seconds_count{route="/v1/assignments",status="2xx"}
+        values: 0+6000x40
+      - series: experiment_request_seconds_count{route="/v1/exposures:batch",status="2xx"}
+        values: 0+600x40
+      - series: experiment_events_total{outcome="accepted"}
+        values: 0+60000x40
+      - series: experiment_events_total{outcome="variant_mismatches"}
+        values: 0+60x40
+      - series: experiment_events_total{outcome="rejected"}
+        values: 0+600x40
+      - series: experiment_pool_used
+        values: 4x40
+    alert_rule_test:
+      - {eval_time: 35m, alertname: ServiceFailing}
+      - {eval_time: 35m, alertname: BatchesShed}
+      - {eval_time: 35m, alertname: UnknownKeys}
+      - {eval_time: 35m, alertname: ConnectionsNearlyExhausted}
+      - {eval_time: 35m, alertname: VariantsDisagree}
+      - {eval_time: 35m, alertname: EventsRejected}
+
+  - name: overload opens a ticket and does not page
+    interval: 1m
+    input_series:
+      - series: experiment_request_seconds_count{route="/v1/exposures:batch",status="2xx"}
+        values: 0+600x40
+      - series: experiment_request_seconds_count{route="/v1/exposures:batch",status="5xx"}
+        values: 0+300x40
+      - series: experiment_shed_batches_total{reason="batch_slots"}
+        values: 0+300x40
+    alert_rule_test:
+      - {eval_time: 35m, alertname: ServiceFailing}
+      - eval_time: 35m
+        alertname: BatchesShed
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: More than 5% of event batches are refused. Clients are retrying.
+              runbook: docs/RUNBOOK.md
+
+  - name: a database failure pages, even before any batch was ever shed
+    interval: 1m
+    input_series:
+      - series: experiment_request_seconds_count{route="/v1/assignments",status="2xx"}
+        values: 0+600x40
+      - series: experiment_request_seconds_count{route="/v1/assignments",status="5xx"}
+        values: 0+60x40
+      - series: experiment_pool_used
+        values: 15x40
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: ServiceFailing
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: More than 1% of requests fail for a reason other than overload.
+              runbook: docs/RUNBOOK.md
+      - eval_time: 35m
+        alertname: ConnectionsNearlyExhausted
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: A process is close to its database connection limit.
+              runbook: docs/RUNBOOK.md
+
+  - name: wrong variants, broken events and a wrong key each open a ticket
+    interval: 1m
+    input_series:
+      - series: experiment_events_total{outcome="accepted"}
+        values: 0+6000x40
+      - series: experiment_events_total{outcome="variant_mismatches"}
+        values: 0+600x40
+      - series: experiment_events_total{outcome="rejected"}
+        values: 0+600x40
+      - series: experiment_shed_batches_total{reason="lookup_slots"}
+        values: 0+600x40
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: VariantsDisagree
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Over 1% of events disagree with the assigned variant.
+              runbook: docs/RUNBOOK.md
+      - eval_time: 35m
+        alertname: EventsRejected
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Over 5% of events are invalid. A client release may have broken them.
+              runbook: docs/RUNBOOK.md
+      - eval_time: 35m
+        alertname: UnknownKeys
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: A client keeps sending batches with a key that is not valid.
+              runbook: docs/RUNBOOK.md

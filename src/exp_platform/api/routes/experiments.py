@@ -24,6 +24,7 @@ from exp_platform.db import repositories as repo
 from exp_platform.db.results import report_data
 from exp_platform.db.tables import layers
 from exp_platform.domain.lifecycle import Command
+from exp_platform.domain.planning import Plan, sample_size
 from exp_platform.domain.statistics import Check, Metric, metric, srm
 
 router = APIRouter(prefix="/v1", responses=problems(401, 403, 422, 500, 503))
@@ -43,6 +44,19 @@ def _cursor(value: str | None) -> int:
     if id_ > 2**63 - 1:
         raise Problem(422, "invalid-cursor")
     return id_
+
+
+@router.get("/sample-size")
+def plan(
+    actor: Admin,
+    baseline_rate: Annotated[float, Query(gt=0, lt=1)],
+    relative_lift: Annotated[float, Query(gt=-1, le=10)],
+    variants: Annotated[int, Query(ge=2, le=20)] = 2,
+) -> Plan:
+    try:
+        return sample_size(baseline_rate, relative_lift, variants)
+    except ValueError as exc:
+        raise Problem(422, "invalid-plan") from exc
 
 
 @router.post("/layers", status_code=201, responses=writes)

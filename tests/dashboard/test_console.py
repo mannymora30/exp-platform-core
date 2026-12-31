@@ -12,6 +12,7 @@ from dashboard.ui import (
     fmt,
     interval,
     lift_plot,
+    plan,
     points,
     progress,
     quality,
@@ -122,7 +123,8 @@ def test_controls() -> None:
     with httpx.Client(
         base_url="http://local", transport=httpx.MockTransport(handle)
     ) as api:
-        create(api, "boots")
+        create(api, "boots", 1926)
+        assert requests[1][2]["planned_sample_size"] == 1926
         assert requests[1][2]["traffic_bps"] == 1000
         for act in ("start", "pause", "stop", "ramp"):
             change(api, "boots", act, 7, 70)
@@ -141,7 +143,23 @@ def test_controls() -> None:
             with pytest.raises(ValueError):
                 change(api, "boots", "ramp", 7, val)
         with pytest.raises(ValueError):
-            create(api, "../x")
+            create(api, "../x", 1926)
+
+
+def test_plan_sends_fractions_and_explains_bad_input() -> None:
+    def handle(r: httpx.Request) -> httpx.Response:
+        if float(r.url.params["relative_lift"]) == 50:
+            return httpx.Response(422, json={})
+        assert dict(r.url.params) == {"baseline_rate": "0.05", "relative_lift": "0.1"}
+        return httpx.Response(200, json={"planned_sample_size": 62468})
+
+    with httpx.Client(
+        base_url="http://local", transport=httpx.MockTransport(handle)
+    ) as api:
+        assert plan(api, 5, 10) == 62468
+        for rate, lift in ((None, 10), (5, 0), (5, 5000)):
+            with pytest.raises(ValueError):
+                plan(api, rate, lift)
 
 
 def test_callback() -> None:

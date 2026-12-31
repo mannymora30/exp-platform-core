@@ -1,0 +1,64 @@
+# Prometheus alerts for one or more service processes. Each points to a row in
+# docs/RUNBOOK.md. Tested by ops/alerts_test.yml.
+groups:
+  - name: exp-platform
+    rules:
+      - alert: ServiceFailing
+        # Overload also answers 503, so shed batches do not count as failures.
+        expr: |
+          sum(rate(experiment_request_seconds_count{status="5xx"}[5m]))
+            - (sum(rate(experiment_shed_batches_total[5m])) or vector(0))
+            > 0.01 * sum(rate(experiment_request_seconds_count[5m]))
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: More than 1% of requests fail for a reason other than overload.
+          runbook: docs/RUNBOOK.md
+
+      - alert: BatchesShed
+        expr: |
+          sum(rate(experiment_shed_batches_total{reason="batch_slots"}[5m]))
+            > 0.05 * sum(rate(experiment_request_seconds_count{route=~"/v1/(exposures|conversions):batch"}[5m]))
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 5% of event batches are refused. Clients are retrying.
+          runbook: docs/RUNBOOK.md
+
+      - alert: UnknownKeys
+        expr: sum(rate(experiment_shed_batches_total{reason="lookup_slots"}[5m])) > 1
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: A client keeps sending batches with a key that is not valid.
+          runbook: docs/RUNBOOK.md
+
+      - alert: ConnectionsNearlyExhausted
+        # Each process may open 15 connections.
+        expr: max_over_time(experiment_pool_used[5m]) >= 13
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: A process is close to its database connection limit.
+          runbook: docs/RUNBOOK.md
+
+      - alert: VariantsDisagree
+        # The one alert about wrong answers rather than slow ones.
+        expr: |
+          sum(rate(experiment_events_total{outcome="variant_mismatches"}[15m]))
+            > 0.01 * sum(rate(experiment_events_total{outcome="accepted"}[15m]))
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: Over 1% of events disagree with the assigned variant.
+          runbook: docs/RUNBOOK.md
+
+      - alert: EventsRejected
+        expr: |
+          sum(rate(experiment_events_total{outcome="rejected"}[15m]))
+            > 0.05 * sum(rate(experiment_events_total{outcome=~"accepted|rejected"}[15m]))
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: Over 5% of events are invalid. A client release may have broken them.
+          runbook: docs/RUNBOOK.md
