@@ -106,9 +106,17 @@ def fill(client: TestClient, db: Engine, ingest: dict[str, str]) -> list[Any]:
     return sent
 
 
+def tools() -> str:
+    path = shutil.which("pg_dump")
+    if path is None:
+        return "none"
+    return subprocess.run([path, "--version"], capture_output=True, text=True).stdout
+
+
+# Newer tools write a setting that version 16 refuses, so their backups do not restore.
 @pytest.mark.skipif(
-    shutil.which("pg_dump") is None and "CI" not in os.environ,
-    reason="needs the PostgreSQL 16 client tools",
+    " 16." not in tools(),
+    reason="needs the PostgreSQL 16 client tools. ops/test_image.sh brings them.",
 )
 def test_the_service_runs_on_a_restored_backup(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

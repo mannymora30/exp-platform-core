@@ -112,7 +112,9 @@ Every log line and every scrape names its instance.
 
 ## Restore a backup
 
-Use the client tools of PostgreSQL 16. The URLs look like
+Use the client tools of PostgreSQL 16, the version of the server. Newer ones fail with
+`unrecognized configuration parameter "transaction_timeout"` and leave an empty database
+behind. The URLs look like
 `postgresql://user@host/database`, and `SERVER_URL` names any database on the new
 server, usually `postgres`. Back up with:
 

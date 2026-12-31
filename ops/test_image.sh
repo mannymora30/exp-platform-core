@@ -13,7 +13,8 @@ RUN apk add --no-cache krb5-libs libldap lz4-libs zstd-libs
 COPY --from=postgres:16-alpine /usr/local/lib/libpq.so.5 /usr/local/lib/
 COPY --from=postgres:16-alpine /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
   /usr/local/bin/createdb /usr/local/bin/vacuumdb /usr/local/bin/
-RUN pg_dump --version && pg_restore --version && createdb --version && vacuumdb --version
+# Without version 16 the restore test would be skipped, so stop here instead.
+RUN for tool in pg_dump pg_restore; do $tool --version | grep " 16\."; done
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 RUN uv sync --locked --extra demo --extra dev --no-editable
 USER 10001:10001
@@ -28,4 +29,4 @@ inside -c '
 import platform, exp_platform.main as main
 print(open("/etc/os-release").read().split("PRETTY_NAME=")[1].split("\n")[0])
 print("Python", platform.python_version(), "tests the package in", main.__file__)'
-inside -m pytest -q -p no:cacheprovider -m "not benchmark"
+inside -m pytest -q -rs -p no:cacheprovider -m "not benchmark"
