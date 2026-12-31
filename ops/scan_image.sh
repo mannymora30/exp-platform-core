@@ -1,26 +1,38 @@
 #!/usr/bin/env bash
-# Scan the shipped image, and check which findings are in libraries it really loads.
-# Compare with other base images, which must also be able to start the service.
+# Scan the image on its own base and on the Debian base it had before, with the same
+# scanner and the same copy of its database. Both take every fix that is available.
+#
+# The counts are not enough. Trivy lists unfixed problems for Debian but not for Alpine:
+# https://trivy.dev/docs/latest/coverage/os/alpine/ So this also prints what Alpine
+# has installed, to look up the packages that Debian reports.
 set -euo pipefail
 
-load='import exp_platform.main, dashboard.demo
-for line in sorted({l.split()[-1] for l in open("/proc/self/maps") if ".so" in l}):
-    print(line)'
-
-for base in python:3.12-slim python:3.12-slim-bookworm python:3.12-alpine; do
-  sed "s/^FROM python:3.12-slim$/FROM $base/" Dockerfile |
-    docker build --quiet --pull --tag scanned --file - . >/dev/null
+trivy() {
   docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock \
-    ghcr.io/aquasecurity/trivy:latest image --quiet --severity HIGH,CRITICAL \
-    --format json scanned >/tmp/scan.json
-  jq --raw-output --arg base "$base" '[.Results[].Vulnerabilities[]?] |
-    "\($base): \(length) findings, \([.[].VulnerabilityID] | unique | length) distinct, "
-    + "\([.[] | select(.Severity == "CRITICAL")] | length) critical, "
-    + "\([.[] | select((.FixedVersion // "") != "")] | length) with a fix"' /tmp/scan.json
-  jq --raw-output '[.Results[].Vulnerabilities[]?] | group_by(.VulnerabilityID)[] |
-    "  \(.[0].VulnerabilityID) \(.[0].Status) \([.[].PkgName] | unique | join(",")): "
-    + (.[0].Title // "")[:90]' /tmp/scan.json
-  echo "  system libraries loaded by the service:"
-  docker run --rm --entrypoint /app/.venv/bin/python scanned -c "$load" |
-    { grep -v '^/app/' || true; } | sed 's/^/    /'
+    --volume trivy-cache:/root/.cache/trivy ghcr.io/aquasecurity/trivy:latest "$@"
+}
+trivy image --quiet --download-db-only
+trivy version
+
+debian='s/^FROM .*alpine$/FROM python:3.12-slim/
+s/^RUN apk upgrade.*$/RUN apt-get update -qq \&\& apt-get upgrade -qq -y/'
+
+for base in alpine debian; do
+  sed "$([ $base = debian ] && echo "$debian")" Dockerfile |
+    docker build --quiet --pull --tag "scan-$base" --file - . >/dev/null
+  trivy image --quiet --skip-db-update --format json "scan-$base" >/tmp/scan.json
+  jq --raw-output --arg base "$base" '
+    [.Results[].Vulnerabilities[]?] as $all
+    | "\($base) (\(.Metadata.OS.Family) \(.Metadata.OS.Name)): \($all | length) findings, "
+    + "\($all | map(.VulnerabilityID) | unique | length) distinct, "
+    + "\($all | map(select((.FixedVersion // "") != "")) | length) with a fix",
+    ($all | group_by(.Severity)[] | "  \(.[0].Severity): \(length)"),
+    ($all | map(select(.Severity == "HIGH" or .Severity == "CRITICAL"))
+      | group_by(.VulnerabilityID)[]
+      | "  \(.[0].VulnerabilityID) \(.[0].Status) \(map(.PkgName) | unique | join(","))")
+  ' /tmp/scan.json
 done
+
+echo "alpine packages:"
+docker run --rm --entrypoint apk scan-alpine list --installed 2>/dev/null |
+  cut -d' ' -f1 | sort | paste -sd' '
