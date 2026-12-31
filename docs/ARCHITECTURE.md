@@ -306,13 +306,19 @@ its totals and let the API serve them.
 ingestion is overloaded or under attack. Synchronous routes share about 40
 worker threads, so batches that wait inside a route can use up all of them.
 
-**Choice.** Decide in ASGI middleware, before a thread is used. Two batches run
+**Choice.** Decide in ASGI middleware before a batch occupies a route worker.
+A new key can still use a worker for its lookup. Two batches run
 at once per process. Up to 32 more wait at most 250 ms on the event loop, which
 costs memory but no thread. Everything else gets 503 with Retry-After. A key
 that was valid in the last minute goes straight to that queue. Any other key
 first needs one of two lookup slots, so a flood of invalid keys competes only
 with itself. This memory picks a queue and never grants access: the route still
 checks every key in PostgreSQL.
+
+The one-minute expiry limits how long a key qualifies for the faster queue.
+It does not bound the number of entries in memory. The process removes an
+expired entry when that key returns, not on a timer. High key churn would
+warrant a bounded cache and a test for eviction.
 
 **Alternative and cost.** A semaphore in the route was the first version and
 starved pauses. Refusing instantly was the second, and it turned away batches
@@ -394,7 +400,7 @@ writes to stdout; the operator must keep it off shared consoles and CI. If deliv
 fails after commit, use a separate privileged revocation and rotation
 procedure rather than issuing a second first key.
 
-Every request checks its key in PostgreSQL, so a revoked key stops at once.
+Protected application routes check their keys in PostgreSQL. New checks reject revoked keys.
 A batch that passed the check just before a revocation still commits as a whole. The
 next request fails with 401 and stores nothing. To rotate, issue the new key, switch
 the clients, then revoke the old one. Retries keep their event IDs, so a batch sent
@@ -412,11 +418,11 @@ short timeout. Dash reads the API, not tables.
 
 `/metrics` needs an admin key, which cannot be checked while the database is down.
 That is when metrics matter most, so the key of the last successful scrape keeps
-working until the database is back. Nobody can have revoked it in the meantime.
+working on that process when the lookup fails. This fallback cannot verify a
+revocation until a lookup succeeds again.
 
-The console has no login. It answers only requests for localhost or 127.0.0.1, so a
-port published by mistake serves nothing, and neither does another web page that
-points its own domain at this machine. The demo refuses to write synthetic data into a
+The console has no login. Compose publishes it on loopback only. The Host
+header check is not authentication. Keep it on an isolated local host. The demo refuses to write synthetic data into a
 database whose name does not contain "demo".
 
 **Alternative and cost.** A shared rate limiter adds a dependency and an outage

@@ -68,10 +68,51 @@ assignment p99 stays below 100 ms on this machine. Two instances did not make it
 they share the same two CPUs. They were measured for correctness, not for scaling, and nothing
 here shows what separate machines would do.
 
-In C the new code looks slower for assignment. In an earlier run on the same type of machine
-it was the other way round, 7.0 ms before and 5.6 ms after. Rounds that run one version after
-the other cannot settle a difference this small. `python -m benchmarks.paired` keeps both versions up on
-the same data and lets them take turns.
+### Assignment latency during a report
+
+The sequential runs in C showed 11 → 15 ms for assignment p99. That was a
+reason to investigate, not enough to establish a regression. The
+[paired benchmark](../benchmarks/paired.py) keeps both versions running against
+the same database and alternates which goes first. Each round runs for 20 seconds
+at 200 assignments/s with a continuous report and five million exposures.
+
+The [first](https://github.com/mannymora30/exp-platform-core/actions/runs/52970924219)
+and [second](https://github.com/mannymora30/exp-platform-core/actions/runs/52972388550)
+GitHub Actions runs compared `ee71ba8` with `58c3f78`. Each used three runners,
+six pairs per runner. The table records assignment p99 in milliseconds,
+**baseline → candidate**, including the outlier.
+
+| Runner | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Pair 5 | Pair 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| A1 | 8.0 → 6.4 | 8.2 → 10.0 | 11.1 → 10.4 | 10.5 → 10.3 | 9.0 → 12.3 | 9.5 → 7.3 |
+| A2 | 8.6 → 8.2 | 9.3 → 138.3 | 9.0 → 7.0 | 22.3 → 7.5 | 21.8 → 9.9 | 11.6 → 8.7 |
+| A3 | 11.5 → 6.0 | 8.7 → 10.9 | 7.4 → 6.2 | 14.4 → 6.7 | 17.4 → 6.0 | 7.8 → 9.3 |
+| B1 | 16.2 → 14.5 | 40.9 → 18.5 | 15.2 → 10.5 | 9.5 → 16.9 | 13.4 → 10.8 | 8.9 → 8.0 |
+| B2 | 7.8 → 8.1 | 8.2 → 6.5 | 8.4 → 6.1 | 8.7 → 5.6 | 8.0 → 7.0 | 6.9 → 7.0 |
+| B3 | 11.2 → 7.1 | 11.5 → 8.0 | 15.9 → 6.2 | 10.2 → 9.8 | 10.5 → 16.4 | 22.1 → 9.7 |
+
+The candidate was faster in 27 of 36 pairs. The median of the round p99s
+fell from 9.85 to 8.15 ms. The geometric mean of the paired ratios was 0.84.
+The benchmark's 95% bootstrap interval over all pairs was 0.70–1.05, below
+the review limit of 1.20. The second run alone had a ratio of 0.79.
+These are estimates of typical paired performance, not a tail-latency guarantee.
+Pairs on a runner share hardware, so they are not independent machines.
+
+One candidate round reached **138.3 ms**. The cause is unknown. It did not
+recur in the second run, where the candidate's maximum round p99 was 18.5 ms.
+The combined result does not rule out future stalls.
+
+To repeat on a disposable database set up as in [DEVELOPMENT.md](DEVELOPMENT.md),
+run the following from a clean checkout of the candidate:
+
+```sh
+git worktree add --detach ../before ee71ba893cda7cdd8d82ba9d8418e568e5a56023
+uv run --no-sync python -m benchmarks.paired "$(realpath ../before/src)"
+```
+
+Each invocation prints six pairs and a summary. To combine runs, divide each
+candidate p99 by its paired baseline p99 and pass the ratios in table order
+to `interval` in `benchmarks/paired.py` (10,000 resamples, seed 7).
 
 ## Half an hour with failures
 

@@ -22,19 +22,20 @@ and can take a minute. The example uses the Dash development server.
 
 ## A two-minute walkthrough
 
-1. Open search-ranking. Synthetic conversion probabilities are 30% and
+1. Open `search-ranking`, click **Stop**, wait 30 seconds for the attribution
+   windows to close, then click **Refresh**. Synthetic conversion probabilities are 30% and
    36%. The true relative lift is 20%, and the demo collects exactly the 1,926
    users its own planner asks for. About one random seed in five would miss the
    lift at that size. This fixed seed finds it. Sampling means the displayed
    estimate will differ. Compare its interval with that target.
-2. Switch to missing-exposures. It is the same change with the same true lift,
+2. Switch to `missing-exposures`. It is the same change with the same true lift,
    but the new page sends 60% of its buyers to checkout before their exposure
-   event is delivered. The report shows a large, highly significant loss. Only
-   the sample ratio check reveals that the data is wrong, and the line below it names
-   the cause: 201 buyers were never recorded as seeing the page. In 300 simulated runs
-   of this scenario, the false loss appeared every time and the check caught 289 of
-   them, or 96% (`tests/statistical/test_tracking_bug.py`). A lucky split hid the rest.
-3. Enter today's conversion and the smallest lift worth finding, and read how
+   event is delivered. The sample ratio check rejects the result:
+   the report saw 973 control users and 752 treatment users instead of a near-even split.
+   The buyer warning gives a separate clue: 201 buyers have no matching exposure.
+   In this demo we know why, because the seed deliberately drops those exposures.
+   In a real integration, investigate the client before attributing a cause.
+3. Enter a baseline conversion rate and the smallest lift worth finding, and read how
    many users that needs. Create a draft with a new lowercase slug. Start at 10% traffic,
    ramp to 50%, pause, start again and stop. Refresh after a conflict.
    A draft uses its own layer. A name collision can leave an unused layer.
@@ -47,3 +48,21 @@ and can take a minute. The example uses the Dash development server.
 CI repeats this walkthrough in Chrome on every push. With the demo running, do the
 same yourself with `mkdir -p shots` and
 `uv run --with playwright==1.56.0 python tests/browser/walkthrough.py shots`.
+
+## Reproduce the tracking bug
+
+The dashboard shows one fixed seed. To repeat the statistical simulation alone,
+use [uv](https://docs.astral.sh/uv/) from the repository root. No Docker or database
+is needed for this test.
+
+```sh
+uv sync --locked --extra dev
+uv run --no-sync pytest -qs tests/statistical/test_tracking_bug.py
+```
+
+The [simulation](../tests/statistical/test_tracking_bug.py) uses seed 182 and
+300 independent draws. It reports three counts: the real lift was significant
+in 228 trials, the broken data showed a significant loss in all 300, and the
+sample ratio check caught 289. The last number measures this specific bug,
+not general detection accuracy. The test checks a range for the detection
+rate rather than requiring the exact count.

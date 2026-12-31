@@ -330,12 +330,23 @@ Content-Type: application/json
 This synthetic two-user example has closed windows. The first arm is
 control. Arm sample sizes apply to each comparison against that arm.
 Money uses the currency's minor unit. Rates and lifts are fractions.
-A null arm mean means there was no usable interval. Read warnings before
-interpreting estimates. Only failed SRM or exclusions or mismatches above 1% fail quality. A failed
-ratio check puts sample_ratio_mismatch first. See [statistics](STATISTICS.md)
-for thresholds and limitations. `buyers_without_exposure` counts users with a purchase
-but no exposure that counts. Above 1% of buyers it is also a warning, because the
-client is probably losing exposures.
+**Data quality and decision readiness are separate.** In the example above,
+`trustworthy` is true even though there are only two eligible users. It means
+none of the three blocking checks fired. It does not mean the test is finished
+or that a treatment won.
+
+| Check | What to look for |
+|---|---|
+| Data quality | `trustworthy` is false on a sample ratio mismatch, more than 1% excluded users, or more than 1% mismatched exposure events. |
+| Sample size | `preliminary` is true until the planned number of eligible users is reached. |
+| Maturity | Check that the experiment is stopped and `open_windows` is zero. |
+| Inference | Check each comparison's status. A null arm mean means there was no usable interval. Read warnings before interpreting estimates. |
+
+The [dashboard](../dashboard/ui.py) separates these checks. A clean split
+cannot detect every tracking problem. `buyers_without_exposure` counts users
+with a purchase but no qualifying exposure. Above 1% of buyers it raises a
+warning, not a failure: some buyers may never have been in the experiment.
+See [statistics](STATISTICS.md) for thresholds and limitations.
 
 ### Plan the size first
 
