@@ -1,8 +1,15 @@
 name: Benchmarks
 
 # Timings need a quiet machine and several minutes, so they are not a merge check.
+# The image scan is here because it is also started by hand.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run one job
+        type: choice
+        default: all
+        options: [all, report, service, mixed, soak, paired, image]
   push:
     branches: ["benchmark*"]
 
@@ -14,6 +21,7 @@ env:
 
 jobs:
   report:
+    if: ${{ contains(fromJSON('["", "all", "report"]'), inputs.only || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services: &database
@@ -43,6 +51,7 @@ jobs:
           PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.report 1 5 --plan --runs 3
 
   service:
+    if: ${{ contains(fromJSON('["", "all", "service"]'), inputs.only || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services: *database
@@ -64,6 +73,7 @@ jobs:
       - run: uv run --no-sync python -m benchmarks.service
 
   mixed:
+    if: ${{ contains(fromJSON('["", "all", "mixed"]'), inputs.only || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     services: *database
@@ -81,6 +91,7 @@ jobs:
           PYTHONPATH=src ../exp-platform-core/.venv/bin/python -m benchmarks.mixed --label before --rounds 2
 
   soak:
+    if: ${{ contains(fromJSON('["", "all", "soak"]'), inputs.only || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     services: *database
@@ -90,3 +101,34 @@ jobs:
           persist-credentials: false
       - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
       - run: uv run --no-sync python -m benchmarks.soak ${{ job.services.postgres.id }}
+
+  paired:
+    if: ${{ inputs.only == 'paired' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    services: *database
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: pipx install uv==0.13.15 && uv sync --locked --all-extras
+      - run: |
+          git worktree add ../before ee71ba893cda7cdd8d82ba9d8418e568e5a56023
+          before="$(realpath ../before/src)"
+          PYTHONPATH="$before" uv run --no-sync python -c "import exp_platform.main as m; print('before is', m.__file__)"
+          uv run --no-sync python -m benchmarks.paired "$before"
+
+  image:
+    if: ${{ inputs.only == 'image' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: ops/scan_image.sh

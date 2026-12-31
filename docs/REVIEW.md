@@ -55,7 +55,7 @@ the important ones, and lists [suspicions that were not true](FAILURES.md#suspec
 | pip-audit | Every locked dependency | 6 advisories before the upgrade, none after |
 | gitleaks 8.24.3 | 97 commits, all branches | Nothing found |
 | bandit | `src`, `dashboard`, `scripts`, `pipelines`, `benchmarks` | Low notes, and two warnings about SQL built from a string. Both join fixed text only, never request data. |
-| trivy | The container image | None critical. 54 high ones in Debian's own packages, none with a fix available. None in the Python packages. |
+| trivy | The container image, `ops/scan_image.sh` | None critical. 54 high findings in Debian's own packages, none with a fix available yet, so they remain open. None in the Python packages. |
 
 All were run by hand on December 31, 2026. No scanner proves that a program is safe, and
 nobody outside the project has tested it. CI pins its actions by version tag, not by commit.

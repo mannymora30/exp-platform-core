@@ -68,9 +68,10 @@ assignment p99 stays below 100 ms on this machine. Two instances did not make it
 they share the same two CPUs. They were measured for correctness, not for scaling, and nothing
 here shows what separate machines would do.
 
-The table for C is the one place where the new code looks worse. In an earlier run on the
-same type of machine it was the other way round, 7.0 ms before and 5.6 ms after. The difference
-is within the noise of these machines.
+In C the new code looks slower for assignment. In an earlier run on the same type of machine
+it was the other way round, 7.0 ms before and 5.6 ms after. Rounds that run one version after
+the other cannot settle a difference this small. `python -m benchmarks.paired` keeps both versions up on
+the same data and lets them take turns.
 
 ## Half an hour with failures
 
