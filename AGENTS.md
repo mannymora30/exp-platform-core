@@ -1,6 +1,6 @@
 # AGENTS.md: exp-platform-core
 
-You are building an experimentation platform service: assignment, event ingestion, statistical reporting and a small internal dashboard. It is a portfolio repository for a senior backend engineer, who must be able to explain every line. Correctness and clarity beat feature count.
+You are building an experimentation platform service: assignment, event ingestion, statistical reporting and a small internal dashboard. It is a portfolio project tested with synthetic data. Correctness and clarity beat feature count.
 
 ## 1. Working rules
 

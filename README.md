@@ -1,37 +1,53 @@
 # exp-platform-core
 
-**Project owner and final reviewer:** [Manuel “Manny” Almanzar](https://github.com/mannymora30).
+**A/B testing backend for assigning users, recording events, and flagging unreliable results.**
+
+[Manuel “Manny” Almanzar](https://github.com/mannymora30) · Project owner and final reviewer
 
 [![Backend checks](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml)
 [![Docker demo](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml)
 
-**An A/B testing backend that can tell you when a statistically significant result is wrong.**
+Python · FastAPI · PostgreSQL · Plotly Dash · PySpark for separate batch reports
 
-In this synthetic checkout experiment, the new page raises conversion from 30% to 36%.
-A tracking bug makes it look like a **39.6% loss**. The dashboard says **Do not use**.
+[Run the demo](#run-the-demo) · [Inspect the code](#where-to-review-the-code) · [Architecture](docs/ARCHITECTURE.md) · [Measurements](docs/PERFORMANCE.md)
+
+## When a 20% lift looks like a 39.6% loss
+
+In this simulation, the new page raises the probability of a purchase from 30% to 36%.
+A tracking bug makes the report show a **39.6% loss**. The dashboard says **Do not use**.
 
 | Clean tracking | Missing exposures |
 |---|---|
 | ![The dashboard shows a conversion improvement after both groups finish](docs/healthy.png) | ![The dashboard rejects the apparent loss and flags 201 buyers without exposures](docs/broken.png) |
 
-The broken client records purchases but drops the exposure event for 60% of buyers
-in the new variant. Without that event, the report can't attribute the purchase.
+The client records purchases but drops the exposure event for 60% of buyers on the new page.
+Without that event, the report can't attribute the purchase. The two groups were nearly
+equal at assignment, but the report saw **973 control users and 752 treatment users**.
+The split check flagged the imbalance. A separate warning identified **201 buyers with no matching exposure**.
 
-| Broken run | Control | New page |
-|---|---:|---:|
-| Users assigned | 973 | 953 |
-| Users with a recorded exposure | 973 | 752 |
-| Buyers counted in the conversion rate | 304 | 142 |
-| Reported conversion rate | 31.2% | 18.9% |
+[Replay the simulation](docs/DEMO.md#reproduce-the-tracking-bug). The broken data showed
+a statistically significant loss in all 300 seeded trials. The split check caught **289 of 300**.
+The other 11 show why a balanced split alone can't prove tracking is correct.
 
-The **201 missing exposures** explain the gap. The service flags the unexpected split
-between groups, even though the conversion test gives *p* < 0.00000001. A small
-*p*-value can't repair missing data.
+## Why every assignment checks PostgreSQL
 
-[Replay the simulation](docs/DEMO.md#reproduce-the-tracking-bug): the false loss
-appeared in all 300 seeded trials. The split check caught **289 of 300**. A balanced split can still hide missing events.
+After one server confirmed a pause, a second server kept assigning users from a five-second
+cache. In the [reproduction](docs/FAILURES.md#11-a-paused-experiment-kept-running-on-the-other-instance),
+**all 113 requests** that started after confirmation still got assignments.
 
-## Try it
+The first fix passed the pause tests. Under concurrent ingestion, median assignment latency
+jumped from **4 ms to over 250 ms**. The [mixed-traffic test](docs/FAILURES.md#12-that-fix-made-mixed-traffic-collapse)
+exposed the cost of repeatedly opening and closing database connections.
+
+The service now keeps 15 connections open per instance and checks the API key and configuration
+version in one query. It reuses a cached configuration only if the version matches.
+If PostgreSQL is unavailable, assignment returns `503` rather than guess.
+
+In a [30-minute run](docs/PERFORMANCE.md#half-an-hour-with-failures), two instances handled
+313 pauses. **None of the 15,240 requests during those pauses got an assignment.**
+A request already in progress when a pause is confirmed may still finish.
+
+## Run the demo
 
 On an isolated local Docker host, run:
 
@@ -41,135 +57,46 @@ cd exp-platform-core
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8050> after the two reports print. Select
-`missing-exposures` to see the rejected result. The [two-minute walkthrough](docs/DEMO.md)
-shows how to finish the clean experiment and compare the two. Run `docker compose down`
-to discard the demo.
-
-## Why every assignment checks PostgreSQL
-
-A five-second cache let one server keep assigning users after another confirmed a pause.
-In the reproduction, **113 of 113** requests that started after acknowledgment still
-got assignments. The first fix checked the database on every request. It passed the
-pause tests, but assignment latency jumped from 4 ms to over 250 ms at the median
-when ingestion ran alongside it.
-
-The final design checks the API key and configuration version in one query and reuses
-a pool of 15 connections. If PostgreSQL is unavailable, the service returns 503
-rather than guess. [Reproduction and fix](docs/FAILURES.md#11-a-paused-experiment-kept-running-on-the-other-instance)
-· [Two-process regression tests](tests/integration/test_instances.py)
-· [Paired latency measurements](docs/PERFORMANCE.md#assignment-latency-during-a-report)
-
-## What it does
-
-| Step | What you get |
-|---|---|
-| **Plan** | How many users the test needs to find the smallest lift you care about |
-| **Launch** | Draft, start, ramp, pause and stop, with an audit record of every change. Experiments in the same layer never share users. |
-| **Assign** | Within a running experiment, a traffic increase adds users without moving existing users between variants. No assignment write is needed. |
-| **Collect** | Batches that can be resent safely and are acknowledged only after they are stored |
-| **Decide** | Conversion and revenue intervals, with separate checks for [data quality and readiness](docs/API.md#5-inspect-results) |
-| **Operate** | Several instances on one database, metrics, [tested alert rules](ops/alerts.yml), a [runbook](docs/RUNBOOK.md) and overload protection |
-
-## How it works
-
-```mermaid
-flowchart LR
-  C[Client app] -->|assign a user| API
-  C -->|exposure and purchase batches| API
-  D[Dashboard, localhost only] -->|HTTP only| API
-  subgraph API[FastAPI service, one or more instances]
-    A[Admission control] --> R[Routes]
-    R --> L[Assignment, lifecycle, statistics]
-  end
-  R -->|the only shared state| P[(PostgreSQL)]
-  E[(Raw event files)] --> S[Spark report job, run separately]
-  S --> T[(Per-variant totals)]
-```
-
-Python 3.11+, FastAPI, PostgreSQL 16, SQLAlchemy Core, SciPy, Plotly Dash, and PySpark
-for a separate batch reporting path.
-
-## What the tests establish
-
-| Behavior | Boundary | Evidence |
-|---|---|---|
-| An accepted event is stored once when retried with the same ID and payload | A new ID counts as a new event. Reusing an ID for a different valid event in the same event type triggers a conflict. | [Connection cut at each step of a commit](tests/integration/test_faults.py) |
-| Requests that start after a confirmed pause get no assignment for that experiment | An in-flight request may finish. A client may reuse a cached assignment. | [Two real processes](tests/integration/test_instances.py) |
-| Raising traffic keeps existing users in their variants | Variant weights are fixed after launch | [Property tests](tests/unit) |
-| Experiments in one layer never share users | The database rejects overlapping ranges for active experiments | [Two starts at the same moment, 20 times](tests/integration/test_concurrency.py) |
-| New API authorization checks reject revoked keys | A batch already authorized may finish. [Metrics have an outage exception](docs/ARCHITECTURE.md#8-operations-and-access). | [The key revoked in the middle of a batch](tests/integration/test_faults.py) |
-| Batch admission bounds the queue and wait time | Limits apply per instance | [One kind of traffic against another](tests/integration/test_isolation.py) |
-
-## Measured results
-
-These are separate synthetic runs on GitHub-hosted machines. The service, database and
-load generator share two virtual CPUs. Rates below are **not simultaneous capacity**.
-[Workloads, versions and raw output](docs/PERFORMANCE.md).
-
-| | |
-|---|---|
-| **Half an hour with failures** | PostgreSQL and one of two instances were killed. All 1,656,120 events sent are stored exactly once, and the report matches the client's own count of users, buyers and money. |
-| **Pause** | 313 pauses under load, 15,240 answers from both instances inside them, none assigned |
-| **Report on 5 million exposures** | 29.4 s before the query was rewritten, 5.6 s after. Totals match an independent calculation on 300 random datasets. |
-| **Ingestion alone** | 10,000 events/s on one instance, acknowledged only after commit |
-| **Assignment alone** | 500 requests/s on one instance, each checked against PostgreSQL. Two instances on the same machine were not faster. |
+Once the two reports print, open <http://127.0.0.1:8050> and select `missing-exposures`.
+The [two-minute walkthrough](docs/DEMO.md#a-two-minute-walkthrough) shows how to compare
+it with the clean experiment. Run `docker compose down` to discard the demo.
 
 ## Where to review the code
 
-- [Assignment](src/exp_platform/domain/assignment.py): separate buckets for layer,
-  traffic and variant make traffic increases safe without storing user assignments.
-- [Event delivery](tests/integration/test_faults.py): the test drops the reply after
-  PostgreSQL commits. The caller retries with the original IDs, and the report counts
-  each event once.
-- [Reporting SQL](src/exp_platform/db/sql/results.sql): a left join keeps people who
-  bought nothing in the denominator. [An independent calculation](tests/integration/test_totals.py)
-  checks the totals on 300 seeded datasets.
+- **[Assignment](src/exp_platform/domain/assignment.py)** — Increasing traffic adds users without
+  moving existing users between variants. [Two-process tests](tests/integration/test_instances.py)
+  cover ramps, restarts, and pauses.
+- **[Lost replies](tests/integration/test_faults.py)** — The test drops PostgreSQL’s reply after
+  commit. The API returns `503` because it can't confirm the outcome. The client retries
+  with the same 40 event IDs. All 40 are reported as duplicates, and no extra rows appear.
+- **[Reporting SQL](src/exp_platform/db/sql/results.sql)** — A left join keeps users who bought
+  nothing in the denominator. [Independent calculations](tests/integration/test_totals.py)
+  check the totals on 300 seeded datasets.
 
-[What broke during development](docs/FAILURES.md) documents 17 failures and their
-regression tests.
+[How I tested the service](docs/REVIEW.md#how-i-tested-the-service) · [17 failures and their regression tests](docs/FAILURES.md) · [HTTP API](docs/API.md) · [Statistics and sample sizing](docs/STATISTICS.md)
 
-## Limitations
+## Measurements and limits
 
-- This is a portfolio project tested with synthetic data, not a production deployment.
-- On the measured workload, five million exposures fit within the query timeout;
-  ten million did not. The separate [Spark job](pipelines/spark_report.py) passed
-  correctness tests but has no scheduler or large-scale benchmark.
-- One PostgreSQL. If it is down, assignment answers 503 rather than guess.
-- Rate, batch, report and memory limits are per process.
-- The two instances ran on one machine. Cross-host behavior was not tested.
-- [One restore path](docs/RUNBOOK.md#restore-a-backup) was tested: a full backup into a new
-  database on the same server. Losing a server, standby databases and restoring to a
-  point in time were not.
-- The test plan is fixed-horizon: results are valid once, at the planned sample size.
-- Revenue intervals can be too narrow with few buyers. The report warns below 1,000 per
-  variant.
-- There is no way to erase one person's events yet, so use synthetic data only. The
-  dashboard has no login. Compose publishes it only on loopback.
-- The [image scan](docs/REVIEW.md#what-was-scanned) reports nothing for the Alpine image, but
-  the scanner does not list unfixed Alpine problems. The demo is for an isolated local host.
+Each benchmark used synthetic data on a single shared machine with two virtual CPUs.
+These are not production capacity estimates.
+The [benchmarks](docs/PERFORMANCE.md) measured **500 assignments/s** and **10,000 events/s**
+in separate runs. A [report on five million exposures](docs/PERFORMANCE.md#report-time-by-size)
+took 5.6 seconds, down from 29.4. At ten million, it exceeded the 10-second timeout.
+
+- One PostgreSQL database serves all instances. Cross-host behavior was not tested.
+  [Backup and restore](docs/RUNBOOK.md#restore-a-backup) were tested on the same server.
+- The dashboard has no login and listens on loopback in the demo. Use synthetic data only:
+  the service cannot erase one person's events.
+- The [Spark job](pipelines/spark_report.py) has correctness tests but no scheduler or large-scale benchmark.
 
 ## What I would do next
 
-- Schedule the Spark job and let the API serve its results for large experiments
-- Sequential testing, so results can be checked early without inflating false positives
-- CUPED, to reach a decision with fewer users
-- An erasure process, before any real data
+Add individual data erasure before using real data. For larger experiments, schedule batch
+reports and serve their results through the API. To support early decisions, evaluate
+sequential testing rather than repeatedly checking a fixed-sample test.
 
 ## Development
 
-I co-authored this project with AI tools, which drafted most of the code, tests, and documentation under my direction.
+I co-authored this project with AI. I directed the testing and reviewed the results.
 
-[Setup and tests](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) ·
-[HTTP API](docs/API.md) · [Statistics](docs/STATISTICS.md) ·
-[Runbook](docs/RUNBOOK.md) · [Review](docs/REVIEW.md)
-
-CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, checks the Spark
-job and the alert rules, then builds the Docker demo and clicks through it in Chrome.
-
-[AGENTS.md](AGENTS.md) records the original design. One decision changed after testing:
-the [five-second cache](docs/ARCHITECTURE.md#7-several-instances-one-truth) let a second
-server keep assigning users after a confirmed pause. The service now checks the version
-on each request. A request already in progress when the pause is confirmed can still finish.
-
-[MIT license](LICENSE)
+[Setup and tests](docs/DEVELOPMENT.md) · [Runbook](docs/RUNBOOK.md) · [Release review](docs/REVIEW.md) · [MIT license](LICENSE)
