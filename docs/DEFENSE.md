@@ -32,4 +32,4 @@ or test that holds the evidence. The answers are left out on purpose.
 14. Caching API keys makes assignment much faster. Why was it rejected?
     `benchmarks/variants.py`, `docs/PERFORMANCE.md`
 15. What fails first at ten times the load, and what would you change?
-    `docs/PERFORMANCE.md`, `docs/ARCHITECTURE.md`
+    `docs/PERFORMANCE.md`, `pipelines/spark_report.py`

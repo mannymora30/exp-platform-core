@@ -45,8 +45,7 @@ def main(out: Path) -> None:
         page.wait_for_timeout(32_000)
         page.locator("#refresh").click()
         expect(page.get_by_text("Finished", exact=True)).to_be_visible()
-        expect(page.get_by_text("new vs control · Improvement")).to_have_count(1)
-        expect(page.get_by_text("new vs control · Inconclusive")).to_have_count(1)
+        expect(page.get_by_text("new vs control · Improvement")).to_have_count(2)
         page.wait_for_timeout(1_000)
         page.screenshot(path=out / "healthy.png", full_page=True)
 

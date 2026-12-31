@@ -17,17 +17,30 @@ Cache expiry may delay a pause by five seconds on another instance.
 
 ## First response
 
-These are suggested alert conditions. No external alert manager is configured.
-Start with the indicated PromQL query, then check JSON request IDs.
+The rules are in [ops/alerts.yml](../ops/alerts.yml), with unit tests beside them. Nothing
+in this repository runs Prometheus or delivers a page. Start with the query, then find the
+request ID in the JSON logs.
 
 | Alert | Meaning | First query | First action |
 |---|---|---|---|
-| Overload: batches shed | Healthy, but at its batch limit | `sum by(reason)(rate(experiment_shed_batches_total[5m]))` | `batch_slots`: slow the clients or add an instance. `lookup_slots`: look for a client with a wrong key. |
-| Failure: 5xx beyond shedding | Storage or a defect | `sum(rate(experiment_request_seconds_count{status="5xx"}[5m])) - sum(rate(experiment_shed_batches_total[5m]))` | Check /readyz, then the SQLSTATE in the logs. 57014 on a results route means one report is too large. |
-| Pool near 15 | Checkout capacity low | `max_over_time(experiment_pool_used[5m])` | Inspect pg_stat_activity wait events. |
-| Increasing deadlocks | Competing writes | `increase(experiment_deadlock_retries_total[5m])` | Compare lock order with the lifecycle and ordered insert paths. |
-| Mismatches increasing | Client allocation may be stale | `increase(experiment_events_total{outcome="variant_mismatches"}[5m])` | Verify client salt and configuration version. |
-| Rejections rising | Event contract drift | `rate(experiment_events_total{outcome="rejected"}[5m])` | Reproduce a failing item with synthetic input. |
+| `ServiceFailing` (page) | 5xx beyond shedding: storage or a defect | `sum by(route)(rate(experiment_request_seconds_count{status="5xx"}[5m]))` | Check /readyz, then the SQLSTATE in the logs. 57014 on a results route means one report is too large. |
+| `ConnectionsNearlyExhausted` (page) | Near the limit of 15 connections | `max_over_time(experiment_pool_used[5m])` | Inspect wait events in pg_stat_activity. |
+| `BatchesShed` | Healthy, but at its batch limit | `sum by(reason)(rate(experiment_shed_batches_total[5m]))` | Slow the clients or add a process. |
+| `UnknownKeys` | A client uses a wrong or revoked key | the same query | Find the client. Real traffic has its own queue and is not affected. |
+| `VariantsDisagree` | Clients show a variant we did not assign | `rate(experiment_events_total{outcome="variant_mismatches"}[15m])` | Compare the client's salt and configuration version. Do not trust results until it is fixed. |
+| `EventsRejected` | The event format drifted | `rate(experiment_events_total{outcome="rejected"}[15m])` | Resend one failing item and read its reason. |
+
+Rising `experiment_deadlock_retries_total` is worth a look, not a page: the retry already
+handled it.
+
+`/metrics` needs an admin key. Give it to Prometheus as a file:
+
+```yaml
+scrape_configs:
+  - job_name: exp-platform
+    authorization: {credentials_file: /run/secrets/exp-admin-key}
+    static_configs: [{targets: ["app:8000"]}]
+```
 
 For a disposable restart drill run python scripts/outage.py as a non-root
 user with PostgreSQL binaries in PATH. It creates its own cluster.

@@ -13,6 +13,16 @@ unpooled difference interval. Revenue uses Welch. Arm intervals use Wilson
 or Student t. Comparisons use pointwise 95% intervals and Holm-adjusted
 p-values per metric, reserving family slots for unavailable tests.
 
+## How many users?
+
+`domain/planning.py` sizes a test for 5% significance and 80% power with the same pooled
+test the report uses. With several treatments it splits the 5% between them, the
+strictest step Holm can take. `test_planning.py` does not trust the formula: it
+simulates 4,000 experiments of the planned size for three settings, analyzes them with
+the report's own code, and requires 78% to 83% of them to find the lift.
+
+One in five well-planned tests still misses a real effect. That is what 80% power means.
+
 ## Why screen precision across both arms?
 
 Run `python -m pytest -qs tests/statistical/test_simulations.py`. In each

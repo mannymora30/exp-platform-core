@@ -172,10 +172,15 @@ consumer deduplication and lag monitoring before changing the contract.
 
 ## 5. Reporting and inference
 
-**Context.** Counting events overweights repeat visitors. An inner join to
+**Context.** A fixed-horizon test needs its size chosen before it starts, or people
+stop when the result looks good. Counting events overweights repeat visitors. An inner join to
 purchases removes the people who bought nothing and inflates conversion.
 
-**Choice.** Read one consistent database snapshot. For each experiment:
+**Choice.** `GET /v1/sample-size` sizes a test for the smallest lift worth finding, at
+5% significance and 80% power, using the same pooled test as the report. The
+dashboard will not create a draft without it.
+
+Then read one consistent database snapshot. For each experiment:
 
 1. Group exposures by unit. Count and exclude units that saw more than one
    distinct variant. Track mismatch counts independently. Flag an unknown
@@ -243,8 +248,19 @@ near a stop would need correcting after the fact.
 **Cost.** Time still grows with the number of events. See the
 [supported size](PERFORMANCE.md).
 
-**Revisit when** a real experiment passes that size. Then maintain the summary
-table in the ingestion transaction and check it against the same oracle test.
+**Past that size,** `pipelines/spark_report.py` computes the same totals from raw
+event files. It returns the same columns as the SQL query, one function turns
+either into a report, and both are held to the same independent calculation. Each run
+recomputes everything and replaces its output, so late events are included and a
+second run changes nothing. Spark deletes the old output before it writes the new
+one, so a reader should wait for the `_SUCCESS` file.
+
+Spark is not worth its startup time and cluster for experiments PostgreSQL can
+handle. It lives in this repository rather than its own because it shares the
+report code and the oracle test.
+
+**Revisit when** experiments of that size are routine. Then schedule the job, store
+its totals and let the API serve them.
 
 ## 6. Admission control
 

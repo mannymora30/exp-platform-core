@@ -55,31 +55,35 @@ def seed(admin: httpx.Client, client: httpx.Client) -> None:
         for arm in data["assignments"]:
             key = arm["experiment"]
             treatment = arm["variant"] == "new"
-            lose = key == BROKEN and treatment and rng.random() < 0.45
+            bought = rng.random() < (0.36 if treatment else 0.30)
+            amount = rng.randint(1500, 9000) if bought else 0
+            # The bug: the new page often sends a buyer to checkout before the
+            # exposure event leaves the browser. Only its successes go missing.
+            lost = key == BROKEN and treatment and bought and rng.random() < 0.6
             base = {
                 "experiment": key,
                 "unit_id": uid,
                 "occurred_at": datetime.now(UTC).isoformat(),
             }
-            if lose:
+            if lost:
                 dropped += 1
             else:
                 views.append(dict(base, event_id=str(uuid4()), variant=arm["variant"]))
-            if rng.random() < (0.36 if treatment else 0.30):
+            if bought:
                 sales.append(
                     dict(
                         base,
                         event_id=str(uuid4()),
-                        amount_minor=rng.randint(1500, 9000),
+                        amount_minor=amount,
                         currency="USD",
                     )
                 )
     send(client, "exposures", views)
     send(client, "conversions", sales)
     print(
-        "Truth: control 30%, new 36%, +6 pp / +20% relative. Broken client lost",
+        "Truth for both: control 30%, new 36%, a 20% lift. The broken client lost",
         dropped,
-        "treatment exposures. Purchases retained.",
+        "exposures, all from buyers in the new variant.",
         flush=True,
     )
     for key in (GOOD, BROKEN):

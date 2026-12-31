@@ -1,13 +1,24 @@
 # exp-platform-core
 
-An A/B testing backend: it assigns users to variants, ingests exposure and purchase
-events, and reports whether a change worked and **whether the data can be trusted**.
+[![Backend checks](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml)
+[![Docker demo](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml)
 
-Most wrong A/B test decisions do not come from bad math. They come from lost events,
-users who switch groups, or a result that was read too early. This service is built
-to catch those cases and say so.
+**An A/B testing backend that tells you when not to believe the result.**
 
-![A finished experiment: conversion improved, revenue is inconclusive](docs/healthy.png)
+Bad A/B decisions rarely come from bad math. They come from lost events, users who
+switch groups, tests that were too small, and results that were read too early. This
+service plans the test, assigns the users, collects the events, and refuses to call a
+winner until the data earns it.
+
+| The change works | The same change, with a tracking bug |
+|---|---|
+| ![A finished experiment with improved conversion and revenue](docs/healthy.png) | ![The same change appears to be a large loss, and the result is blocked](docs/broken.png) |
+
+Both experiments test the **same change, which truly lifts conversion by 20%**. On the
+right, the new page sends some buyers to checkout before their exposure event is
+delivered, so its successes go missing. The change now looks like a **40% loss with
+p < 0.00000001**, and a plain dashboard would tell you to kill it. This one notices that
+the groups are the wrong size, blocks the result and says why.
 
 ## Try it
 
@@ -19,11 +30,22 @@ cd exp-platform-core
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8050>. The demo creates two experiments through the public
-API. One is healthy, with a planted 20% lift. In the other, the client loses about
-45% of treatment exposures, and the dashboard
-[refuses to trust it](docs/broken.png). The [walkthrough](docs/DEMO.md) takes two
-minutes.
+Open <http://127.0.0.1:8050>. The [walkthrough](docs/DEMO.md) takes two minutes.
+
+**Short on time?** Read [the query](src/exp_platform/db/sql/results.sql) that decides who
+counts, [the page of ten real failures](docs/FAILURES.md), and
+[the measurements](docs/PERFORMANCE.md).
+
+## What it does
+
+| Step | What you get |
+|---|---|
+| **Plan** | How many users the test needs to find the smallest lift you care about |
+| **Launch** | Draft, start, ramp, pause and stop, with a full audit trail. Two experiments can never claim the same users. |
+| **Assign** | The same user always gets the same variant, with no write to the database |
+| **Collect** | Batches that can be resent safely and are acknowledged only after they are stored |
+| **Decide** | Conversion and revenue with intervals, and checks that block a result that cannot be trusted |
+| **Operate** | Metrics, [tested alert rules](ops/alerts.yml), a [runbook](docs/RUNBOOK.md) and overload protection |
 
 ## How it works
 
@@ -37,9 +59,12 @@ flowchart LR
     R --> L[Assignment, lifecycle, statistics]
   end
   R --> P[(PostgreSQL)]
+  E[(Raw event files)] --> S[Spark report job]
+  S -.->|same totals as the SQL report| L
 ```
 
-Python 3.11+, FastAPI, PostgreSQL 16, SQLAlchemy Core, SciPy and Plotly Dash.
+Python 3.11+, FastAPI, PostgreSQL 16, SQLAlchemy Core, SciPy, Plotly Dash, and PySpark
+for reports that outgrow one query.
 
 ## Measured results
 
@@ -74,7 +99,9 @@ cause, the fix and the test that guards each one.
 ## Limitations
 
 - This is a portfolio project. It has never served real users.
-- One experiment can hold about five million exposures before its report times out.
+- The API's report handles about five million exposures per experiment. Past that,
+  [the Spark job](pipelines/spark_report.py) computes the same totals from raw event files.
+  It has been checked for correctness, not measured at scale, and nothing schedules it.
 - Rate limits, batch limits and caches are per process. With several processes, a pause
   can take up to five seconds to reach all of them.
 - The test plan is fixed-horizon: results are valid once, at the planned sample size.
@@ -85,7 +112,7 @@ cause, the fix and the test that guards each one.
 
 ## What I would do next
 
-- Keep a per-user summary table during ingestion, to report on larger experiments
+- Schedule the Spark job and let the API serve its results for large experiments
 - Sequential testing, so results can be checked early without inflating false positives
 - CUPED, to reach a decision with fewer users
 - An erasure process, before any real data
@@ -96,8 +123,8 @@ cause, the fix and the test that guards each one.
 [HTTP API](docs/API.md) · [Statistics](docs/STATISTICS.md) ·
 [Runbook](docs/RUNBOOK.md) · [Hard questions](docs/DEFENSE.md)
 
-CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, then builds the
-Docker demo and clicks through it in Chrome.
+CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, checks the Spark
+job and the alert rules, then builds the Docker demo and clicks through it in Chrome.
 
 AI tools wrote most of the code, tests and documentation in this repository, under the
 author's direction and review. [AGENTS.md](AGENTS.md) is the specification they worked

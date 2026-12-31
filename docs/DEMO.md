@@ -17,19 +17,23 @@ If Docker is unavailable, use a fresh disposable PostgreSQL 16 database,
 set EXP_DATABASE_URL to its postgresql+psycopg URL and run
 `uv sync --locked --extra demo` followed by `uv run python -m dashboard.demo`.
 The launcher migrates and issues keys. The dashboard and seed use HTTP
-for every experiment operation. Seeding performs 1,800 assignment requests
+for every experiment operation. Seeding performs 1,926 assignment requests
 and can take a minute. The example uses the Dash development server.
 
 ## A two-minute walkthrough
 
 1. Open search-ranking. Synthetic conversion probabilities are 30% and
-   36%. The true relative lift is 20%. Sampling means the displayed
+   36%. The true relative lift is 20%, and the demo collects exactly the 1,926
+   users its own planner asks for. About one random seed in five would miss the
+   lift at that size. This fixed seed finds it. Sampling means the displayed
    estimate will differ. Compare its interval with that target.
-2. Switch to missing-exposures. The client loses roughly 45% of treatment
-   exposures but keeps its purchase stream. Sample ratio mismatch makes
-   the report untrustworthy. Missing exposure records can distort the
-   measured treatment population. Avoid interpreting this lift.
-3. Create a draft with a new lowercase slug. Start at 10% traffic,
+2. Switch to missing-exposures. It is the same change with the same true lift,
+   but the new page sends 60% of its buyers to checkout before their exposure
+   event is delivered. The report shows a large, highly significant loss. Only
+   the sample ratio check reveals that the data is wrong. In 300 simulated runs
+   of this scenario, the false loss appeared and was caught every time.
+3. Enter today's conversion and the smallest lift worth finding, and read how
+   many users that needs. Create a draft with a new lowercase slug. Start at 10% traffic,
    ramp to 50%, pause, start again and stop. Refresh after a conflict.
    A draft uses its own layer. A name collision can leave an unused layer.
 4. Completion requires stop, planned sample and closed windows. Quality

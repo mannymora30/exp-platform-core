@@ -334,6 +334,22 @@ interpreting estimates. Only failed SRM or exclusions or mismatches above 1% fai
 ratio check puts sample_ratio_mismatch first. See [statistics](STATISTICS.md)
 for thresholds and limitations.
 
+### Plan the size first
+
+```http
+GET /v1/sample-size?baseline_rate=0.1&relative_lift=0.2&variants=2
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"baseline_rate":0.1,"relative_lift":0.2,"variants":2,"users_per_variant":3841,
+ "planned_sample_size":7682,"alpha":0.05,"power":0.8}
+```
+
+Use `planned_sample_size` when you create the draft. It covers conversion rate with an
+equal split. Revenue varies more and needs more users. A rate and lift that no test
+can separate return 422 `invalid-plan`.
+
 ## 6. Operational endpoints and errors
 
 ```http
