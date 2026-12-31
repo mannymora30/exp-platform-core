@@ -1,6 +1,6 @@
 # exp-platform-core
 
-**Project owner and final reviewer:** [Manuel “Manny” Almanzar](https://github.com/mannymora30). AI tools wrote most of the code, tests, and documentation under my direction.
+**Project owner and final reviewer:** [Manuel “Manny” Almanzar](https://github.com/mannymora30).
 
 [![Backend checks](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/ci.yml)
 [![Docker demo](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml/badge.svg)](https://github.com/mannymora30/exp-platform-core/actions/workflows/demo.yml)
@@ -157,6 +157,8 @@ regression tests.
 - An erasure process, before any real data
 
 ## Development
+
+I co-authored this project with AI tools, which drafted most of the code, tests, and documentation under my direction.
 
 [Setup and tests](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) ·
 [HTTP API](docs/API.md) · [Statistics](docs/STATISTICS.md) ·
