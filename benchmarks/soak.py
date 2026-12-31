@@ -131,13 +131,12 @@ class Soak:
 
     @staticmethod
     async def turn(due: float, interval: float, rng: Random) -> float:
-        """Wait until due. A late worker restarts at a random moment.
+        """Wait for a random time around the interval, and return the next due time.
 
-        Otherwise one stall would leave all workers in step for the rest of the
-        run, and their bursts would look like a slower service.
+        With a fixed interval, whichever workers happen to meet once keep meeting. One
+        stall reshuffles them, and the service would look faster or slower for good.
         """
-        if due < monotonic():
-            due = monotonic() + interval * rng.random()
+        due = max(due + interval * 2 * rng.random(), monotonic())
         await asyncio.sleep(due - monotonic())
         return due
 
@@ -150,7 +149,7 @@ class Soak:
             views, sales = self.rows(number)
             await self.deliver(caller, "/v1/exposures:batch", views, rng)
             await self.deliver(caller, "/v1/conversions:batch", sales, rng)
-            due = await self.turn(due + interval, interval, rng)
+            due = await self.turn(due, interval, rng)
 
     async def assign(self, worker: int, interval: float) -> None:
         caller, rng = Caller(self, worker % 2), Random(worker)
@@ -167,7 +166,7 @@ class Soak:
                 self.latency.append(ended - began)
                 reason = json.loads(answer[1])["assignments"][0]["reason"]
                 self.recent.append((began, ended, reason))
-            due = await self.turn(due + interval, interval, rng)
+            due = await self.turn(due, interval, rng)
 
     async def pause(self) -> None:
         """Pause through one instance and watch what both of them answer."""
