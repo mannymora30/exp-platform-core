@@ -52,6 +52,7 @@ def main(out: Path) -> None:
         choose(page, "missing-exposures")
         expect(page.get_by_text("Untrustworthy", exact=True)).to_be_visible()
         expect(page.locator(".effect.bad")).to_have_count(2)
+        expect(page.get_by_text("never recorded as seeing")).to_be_visible()
         page.wait_for_timeout(1_000)
         page.screenshot(path=out / "broken.png", full_page=True)
 

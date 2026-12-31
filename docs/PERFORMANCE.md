@@ -1,60 +1,123 @@
 # Measurements
 
-One uvicorn process, PostgreSQL 16 with default settings, and the load generator,
-all on one small GitHub-hosted machine with two virtual CPUs. The generator is a
-separate process that sends at a fixed rate and measures each request from the
-moment it was **due**, so a slow server cannot hide its delays.
+uvicorn, PostgreSQL 16 with default settings and the load generator share one small
+GitHub-hosted machine with two virtual CPUs. The generator is a separate process that
+sends at a fixed rate and measures each request from the moment it was **due**, so a
+slow server cannot hide its delays.
 
-These are synthetic measurements on shared hardware, not capacity promises. Runs
-land on different processors, and an earlier one sustained 300 assignments a
-second instead of 500. Compare only numbers from the same run.
+These are synthetic measurements on shared hardware, not capacity promises. The machines
+differ in processor and in how busy their neighbors are. **Compare only numbers from
+the same table.** "Before" is `ee71ba8`, the code before the [review](REVIEW.md), and "now" is
+`6646369`. Both ran on the same machine, one after the other, with the same libraries.
 
 Raw output: [service](../benchmarks/results/service.txt),
-[report](../benchmarks/results/report.txt)
+[mixed](../benchmarks/results/mixed.txt), [soak](../benchmarks/results/soak.txt),
+[report](../benchmarks/results/report.txt). To repeat them, see
+[DEVELOPMENT.md](DEVELOPMENT.md).
 
-```sh
-uv run python -m benchmarks.service
-uv run python -m benchmarks.report 1 5 10 --plan
-```
+## Each kind of work alone
 
-## Service, with one million exposures already stored
+One instance, one million exposures stored, 10 seconds per rate. "Sustained" means a p99 of at most
+250 ms and at most 1% of requests refused.
 
-"Sustained" means a p99 of at most 250 ms and at most 1% of requests refused.
+| Measurement | Before | Now |
+|---|---|---|
+| Assignment, sustained | 300/s | **500/s** |
+| Assignment beyond that | At 500/s it completed only 292/s | At 600/s it completed 492/s |
+| Ingestion, 100 events a batch | 100 batches/s | 100 batches/s (**10,000 events/s**) |
+| Pause during 60 batches/s | median 14 ms, slowest of 119 was 144 ms | median 13 ms, slowest of 121 was **111 ms** |
+| Pause during 300 invalid-key batches/s plus real traffic | slowest of 86 was 69 ms | slowest of 101 was 65 ms |
+| Report, idle service | median 1.13 s | median 1.31 s |
 
-| Measurement | Result |
-|---|---|
-| Assignment | 500 requests/s sustained, p50 2.1 ms, p99 58 ms. Failed at 600/s. |
-| Ingestion, 100 events a batch | 130 batches/s sustained (13,000 events/s), p50 7.4 ms, p99 173 ms. Failed at 160/s. |
-| Pause during ingestion at 78 batches/s | median 7.5 ms, slowest of 148 was 164 ms |
-| Pause during 300 invalid-key batches/s plus real traffic | median 8.5 ms, slowest of 127 was 134 ms |
-| Real batches during that flood | 648 of 650 accepted |
-| Report, idle service | median 0.65 s |
-| Report during ingestion at 78 batches/s | median 2.0 s, with 8 of 780 batches refused |
+An assignment now makes one round trip for the key and the version together, and needs one
+worker thread instead of three. That is why it became faster although it no longer uses a cache.
+The report became slower because it also counts buyers without an exposure. On one
+million exposures that cost 11 to 16% in three runs, and 3 to 5% on five million.
 
-The generator used at most 10% of one CPU, so it was not the limit. The server is
-one Python process, and the generator, server and database share two CPUs.
+Other runs during the review, on other machines, sustained 500 to 650 assignments/s and up to 130
+batches/s. One run stopped at 40 batches/s for the new code and 50 for the old, because a
+single disk stall failed the target. Since then the test needs two misses in a row, for both.
+
+## All workloads together
+
+Five million exposures stored, 200 assignments/s, 20 batches of 100 events/s and one client that asks for
+reports without a pause. Medians over rounds of 30 seconds: three for the code now, two for
+the code before.
+
+| | Assignment p50 / p99 | Report | Ingestion p99 |
+|---|---|---|---|
+| **A** Assignment alone, before | 2.9 / 8.5 ms | | |
+| **A** now | 2.4 / 4.7 ms | | |
+| **B** Report alone, before | | 3.8 s | |
+| **B** now | | 4.0 s | |
+| **C** Assignment and report, before | 3.2 / 11 ms | 4.6 s | |
+| **C** now | 3.5 / 15 ms | 4.9 s | |
+| **D** All three, before | 4.6 / 147 ms | 5.4 s | 236 ms |
+| **D** now | 4.7 / 72 ms | 5.8 s | 136 ms |
+| **A** two instances, now | 3.8 / 7 ms | | |
+| **D** two instances, now | 8.0 / 69 ms | 6.4 s | 147 ms |
+
+No request failed in any round and there was no deadlock. Of 9,278 samples of the database,
+1 showed a transaction waiting for a lock. So reports
+slow assignment down through the CPU, not through locks. One report keeps
+one of the two CPUs busy for its whole duration. In D the old code opened 124 connections in a minute, the
+new code none.
+
+**What this supports:** at 200 assignments/s and 2,000 events/s with a report always running,
+assignment p99 stays below 100 ms on this machine. Two instances did not make it faster, since
+they share the same two CPUs. They were measured for correctness, not for scaling, and nothing
+here shows what separate machines would do.
+
+The table for C is the one place where the new code looks worse. In an earlier run on the
+same type of machine it was the other way round, 7.0 ms before and 5.6 ms after. The difference
+is within the noise of these machines.
+
+## Half an hour with failures
+
+Two instances, 100 assignments/s, 8 batches/s of exposures with as many batches of purchases,
+a report every 20 seconds and a pause every 5. The client keeps its own ledger and sends a batch
+again until it gets an answer.
+
+| Minute | What was done | What happened |
+|---|---|---|
+| 1 to 10 | Steady load | Assignment p50 3.5 ms, p99 13 to 33 ms |
+| 10.5 | 160 clients flood both instances for a minute | 73,000 requests refused with 503. Memory grew by 3 MiB. |
+| 13 | | p50 3.4 ms, p99 15 ms, as before the flood |
+| 15.0 | PostgreSQL killed, started 20 s later | 2,190 assignments and 71 batches answered 503. Both instances recovered without a restart. |
+| 19.5 | Instance 2 killed, started 15 s later | No failed request: clients moved to instance 1 |
+| 30 | Steady load | p50 3.4 ms, p99 14 ms. Memory 141 and 130 MiB, after 138 and 135 in minute 10. |
+
+Then three ledgers were compared:
+
+- 1,380,100 exposures and 276,020 purchases were sent, and exactly that many are stored.
+- The report counts the same number of users, buyers and cents.
+- 313 pauses, 15,240 answers inside them, **none assigned**.
+
+Killing the container ends PostgreSQL without a clean shutdown, but the operating system survives.
+This shows recovery from a crash, not from a power failure.
 
 ## Report time by size
 
-| Exposures | Before | After | |
+| Exposures | First version | Now | |
 |---|---|---|---|
-| 1,000,000 | 6.32 s | 1.11 s | 5.7x faster |
-| 5,000,000 | 31.95 s | 5.86 s | 5.5x faster |
-| 10,000,000 | not run | 11.7 s | over the 10 s limit |
+| 1,000,000 | 5.8 s | 1.2 s | 5.0x faster |
+| 5,000,000 | 29.4 s | **5.6 s** | 5.2x faster |
+| 10,000,000 | not run | 11.0 s | over the 10 s limit |
 
 Same machine, same data shape: two exposures per unit and 15% as many purchases.
 Time grows in line with the number of events. **The supported size is about five
 million exposures per experiment.** Ten million does not finish within the 10
-second limit, and the API answers `503 report-timeout`.
+second limit, and the API answers `503 report-timeout`, never a partial report.
 
-Two other ideas were measured in separate runs and rejected. Byte-order unit IDs saved about 12% but
-need both indexes rebuilt. Raising `work_mem` to 64 MB did not help.
+Two other ideas were measured in separate runs and rejected. Byte-order unit IDs saved about
+12% but need both indexes rebuilt. Raising `work_mem` to 64 MB did not help.
 
-## What does checking every key cost?
+## What does never being stale cost?
 
-Assignment reads its configuration from a 5 second cache, but checks the API key in
-PostgreSQL every time. Caching the key as well raised the sustained rate from 500 to
-1,500 requests/s in the same run (`benchmarks/variants.py`).
+Every assignment asks PostgreSQL if the key is valid and which version is current. A variant
+that trusts its memory for five seconds sustained 1,000 requests/s instead of 500 in the
+same run (`benchmarks/variants.py`).
 
-It was still rejected. A leaked key must stop working the moment it is revoked, and
-running a second process is the cheaper way to get more throughput.
+It was still rejected. A leaked key must stop working the moment it is revoked, and a pause is the
+emergency stop. Before the review, only the key was checked and the configuration was
+cached. That turned out to be [slower and wrong](FAILURES.md#11-a-paused-experiment-kept-running-on-the-other-instance).

@@ -35,7 +35,7 @@ the important ones, and lists [suspicions that were not true](FAILURES.md#suspec
 | Can an acknowledged event be lost? | **Conditional** | Not by a crash of the service or of PostgreSQL. Both were killed during the [long test](PERFORMANCE.md#half-an-hour-with-failures) and every event was there. A lost disk or a restored backup loses what came after the backup. |
 | Can a retry store an event twice? | **No** | The event ID is the primary key and never expires. `test_a_retry_is_safe_wherever_the_connection_dies`. A client that creates a new ID for a retry is counted twice. |
 | Can a permanent failure be retried forever? | **No** | Only deadlocks are retried, three attempts at most. `test_permanent_errors_end_and_do_not_block_the_next_batch` |
-| Can an abandoned request block ingestion? | **No** | Slots are released however a request ends. Bodies have 10 s to arrive, locks 3 s, statements 10 s. |
+| Can an abandoned request block ingestion? | **No** | Bodies have 10 s to arrive, locks 3 s, statements 10 s, and slots and memory are given back. `test_a_stalled_upload_is_ended`, `test_body_memory_is_given_back`, `test_uploads_without_a_key_cannot_crowd_out_real_batches` |
 | Can concurrent commands corrupt an experiment? | **No** | `test_conflicting_commands_leave_one_valid_history`, `test_overlapping_starts_20_times` |
 | Can two instances disagree about a user? | **Conditional** | Not in requests that start after a change was acknowledged. While a ramp commits, one request may see the old traffic and the next the new. Nobody changes variant either way. |
 | Can an acknowledged pause be ignored? | **No** | Not by a request that starts later. One already in progress may finish. Clients that store assignments are outside the promise. |

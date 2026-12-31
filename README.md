@@ -34,8 +34,8 @@ docker compose up --build
 Open <http://127.0.0.1:8050>. The [walkthrough](docs/DEMO.md) takes two minutes.
 
 **Short on time?** Read [the query](src/exp_platform/db/sql/results.sql) that decides who
-counts, [the page of ten real failures](docs/FAILURES.md), and
-[the measurements](docs/PERFORMANCE.md).
+counts, [the page of real failures](docs/FAILURES.md), and
+[the review](docs/REVIEW.md) that tried to break the finished service.
 
 ## What it does
 
@@ -46,7 +46,7 @@ counts, [the page of ten real failures](docs/FAILURES.md), and
 | **Assign** | The same user always gets the same variant, with no write to the database |
 | **Collect** | Batches that can be resent safely and are acknowledged only after they are stored |
 | **Decide** | Conversion and revenue with intervals, and checks that mark a result as unusable when the data cannot be trusted |
-| **Operate** | Metrics, [tested alert rules](ops/alerts.yml), a [runbook](docs/RUNBOOK.md) and overload protection |
+| **Operate** | Several instances on one database, metrics, [tested alert rules](ops/alerts.yml), a [runbook](docs/RUNBOOK.md) and overload protection |
 
 ## How it works
 
@@ -54,12 +54,12 @@ counts, [the page of ten real failures](docs/FAILURES.md), and
 flowchart LR
   C[Client app] -->|assign a user| API
   C -->|exposure and purchase batches| API
-  D[Dashboard] -->|HTTP only| API
-  subgraph API[FastAPI service]
+  D[Dashboard, localhost only] -->|HTTP only| API
+  subgraph API[FastAPI service, one or more instances]
     A[Admission control] --> R[Routes]
     R --> L[Assignment, lifecycle, statistics]
   end
-  R --> P[(PostgreSQL)]
+  R -->|the only shared state| P[(PostgreSQL)]
   E[(Raw event files)] --> S[Spark report job, run separately]
   S --> T[(Totals file, same columns as the SQL report)]
 ```
@@ -67,35 +67,52 @@ flowchart LR
 Python 3.11+, FastAPI, PostgreSQL 16, SQLAlchemy Core, SciPy, Plotly Dash, and PySpark
 for reports that outgrow one query.
 
+## What it guarantees, and where that ends
+
+| Promise | Limit | Proof |
+|---|---|---|
+| An acknowledged event is stored, once, however often it is resent | A client that creates a new ID for a retry is counted twice. A lost disk loses what came after the last backup. | [Connection cut at each step of a commit](tests/integration/test_faults.py) |
+| After a pause is acknowledged, no instance assigns anyone | A request already in progress may finish. A client that stores its assignment is outside the promise. | [Two real processes](tests/integration/test_instances.py) |
+| Raising traffic never moves anyone to another variant | | [Property tests](tests/unit) |
+| Experiments in one layer never share users | | [Two starts at the same moment, 20 times](tests/integration/test_concurrency.py) |
+| A revoked key stops at once, everywhere | A batch that already passed the check is stored whole | [The key revoked in the middle of a batch](tests/integration/test_faults.py) |
+| Overload is refused, not queued without end | Limits apply per instance | [One kind of traffic against another](tests/integration/test_isolation.py) |
+
 ## Measured results
 
-On one GitHub-hosted machine with two virtual CPUs, shared by the service, the
-database and the load generator. [Method, raw output and commands](docs/PERFORMANCE.md).
+On GitHub-hosted machines with two virtual CPUs, shared by the service, the database and
+the load generator. [Method, raw output and commands](docs/PERFORMANCE.md). These are
+measurements of one small machine, not a promise about yours.
 
 | | |
 |---|---|
-| **Report on 5 million exposures** | 32.0 s before the query was rewritten, 5.9 s after. Totals match an independent calculation on 300 random datasets. |
-| **Ingestion** | 13,000 events/s sustained, acknowledged only after commit |
-| **Emergency pause under load** | slowest of 148 took 164 ms while events streamed in |
+| **Half an hour with failures** | PostgreSQL and one of two instances were killed. All 1,656,120 events sent are stored exactly once, and the report matches the client's own count of users, buyers and money. |
+| **Pause** | 313 pauses under load, 15,240 answers from both instances inside them, none assigned |
+| **Report on 5 million exposures** | 29.4 s before the query was rewritten, 5.6 s after. Totals match an independent calculation on 300 random datasets. |
+| **Ingestion** | 10,000 events/s on one instance, acknowledged only after commit |
+| **Assignment** | 500 requests/s on one instance, each checked against PostgreSQL. Two instances on the same machine were not faster. |
 
 ## Five decisions worth reading
 
 1. **Three independent hashes decide each assignment.** Raising traffic only adds
    users. Nobody already in the test moves to another variant.
    [assignment.py](src/exp_platform/domain/assignment.py)
-2. **PostgreSQL prevents overlapping experiments in a layer,** not application code. An
-   exclusion constraint holds even when two people press start together.
-   [ARCHITECTURE.md §3](docs/ARCHITECTURE.md)
+2. **PostgreSQL is the only coordinator.** An exclusion constraint prevents overlapping
+   experiments even when two people press start together, and every assignment reads the
+   current version, so instances need no cache messages, Redis or lock service.
+   [ARCHITECTURE.md](docs/ARCHITECTURE.md#7-several-instances-one-truth)
 3. **Users who buy nothing count as zeros.** Dropping them is the classic bug that
    inflates every average. [results.sql](src/exp_platform/db/sql/results.sql)
 4. **Overload is decided before a worker thread is used,** so a flood of events or
    invalid keys cannot block a pause.
    [admission.py](src/exp_platform/api/admission.py)
-5. **A revoked key stops at once.** Caching keys would triple assignment throughput.
-   That was measured and turned down. [PERFORMANCE.md](docs/PERFORMANCE.md)
+5. **A pause beats throughput.** Assigning from five-second-old memory would double
+   the rate. It was measured and turned down, because an emergency stop that needs five
+   seconds is not one. [PERFORMANCE.md](docs/PERFORMANCE.md#what-does-never-being-stale-cost)
 
-[**What broke along the way**](docs/FAILURES.md) covers ten real failures, with the
-cause, the fix and the test that guards each one.
+[**What broke along the way**](docs/FAILURES.md) covers 17 real failures, with the
+cause, the fix and the test that guards each one. The most useful one: a fix that passed
+every test and then collapsed under mixed traffic.
 
 ## Limitations
 
@@ -103,13 +120,15 @@ cause, the fix and the test that guards each one.
 - The API's report handles about five million exposures per experiment. Past that,
   [the Spark job](pipelines/spark_report.py) computes the same totals from raw event files.
   It has been checked for correctness, not measured at scale, and nothing schedules it.
-- Rate limits, batch limits and caches are per process. With several processes, a pause
-  can take up to five seconds to reach all of them.
+- One PostgreSQL. If it is down, assignment answers 503 rather than guess.
+- Rate, batch, report and memory limits are per process.
+- Two instances were tested, on one machine. More was not, and neither was a real network
+  between them.
 - The test plan is fixed-horizon: results are valid once, at the planned sample size.
 - Revenue intervals can be too narrow with few buyers. The report warns below 1,000 per
   variant.
 - There is no way to erase one person's events yet, so use synthetic data only. The
-  dashboard has no login and listens on localhost.
+  dashboard has no login and answers only on localhost.
 
 ## What I would do next
 
@@ -122,13 +141,15 @@ cause, the fix and the test that guards each one.
 
 [Setup and tests](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) ·
 [HTTP API](docs/API.md) · [Statistics](docs/STATISTICS.md) ·
-[Runbook](docs/RUNBOOK.md) · [Hard questions](docs/DEFENSE.md)
+[Runbook](docs/RUNBOOK.md) · [Review](docs/REVIEW.md) ·
+[Hard questions](docs/DEFENSE.md)
 
 CI runs the tests on Python 3.11, 3.12 and 3.13 against real PostgreSQL, checks the Spark
 job and the alert rules, then builds the Docker demo and clicks through it in Chrome.
 
 AI tools wrote most of the code, tests and documentation in this repository, under the
 author's direction and review. [AGENTS.md](AGENTS.md) is the specification they worked
-from.
+from. One of its decisions, the five-second configuration cache, was later
+[replaced](docs/ARCHITECTURE.md#7-several-instances-one-truth).
 
 [MIT license](LICENSE)

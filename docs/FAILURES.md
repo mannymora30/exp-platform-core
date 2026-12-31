@@ -115,12 +115,13 @@ it was fixed. Commands need a disposable database, as set up in
 ## 12. That fix made mixed traffic collapse
 
 - **Symptom:** alone, assignment became 0.5 ms slower. Beside ingestion, its median went from
-  4 ms to more than 250 ms, and a third of the batches were refused.
+  4 ms to more than 250 ms, and a third to a half of the batches were refused.
 - **Cause:** the pool kept five connections and opened up to ten more, each closed after one
   query. A little extra work pushed the service over five, opening connections slowed it
   down, and that kept it over five.
 - **Fix:** keep all 15 connections open, and check key and version in one statement.
-  Assignment now does less work than before the fix for number 11.
+  Measured apart on one machine, the first cut p99 to a third and the second cut the
+  service's CPU by a quarter. Assignment now costs less than before number 11.
 - **Guard:** `test_connections_are_reused_under_load`. The tests for number 11 all passed
   while this was broken. Only running the workloads [together](PERFORMANCE.md) showed it.
 

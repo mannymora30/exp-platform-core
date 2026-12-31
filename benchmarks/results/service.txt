@@ -1,65 +1,112 @@
-commit 79a27bd, GitHub-hosted runner, run 52865292140
-$ uv run python -m benchmarks.service
-cpu: 2 x AMD EPYC 9V45 96-Core Processor
+commit 6646369, GitHub-hosted runner, run 52909832437
+
+The code before the review (ee71ba8)
+$ python -m benchmarks.service --skip-variant
+cpu: 2 x AMD EPYC 7763 64-Core Processor
 python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
 postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
 dataset: 1,000,000 exposures, batches of 100 events
-warm-up     offered=50/s completed=50/s p50=3.6ms p95=4.6ms p99=30.1ms max=50ms codes={200: 200} cpu(server)=13% cpu(generator)=1%
-warm-up     offered=5/s completed=5/s p50=10.7ms p95=134.9ms p99=164.6ms max=165ms codes={200: 50} cpu(server)=3% cpu(generator)=0%
+warm-up     offered=50/s completed=50/s p50=4.3ms p95=6.1ms p99=114.7ms max=134ms codes={200: 200} cpu(server)=17% cpu(generator)=2%
+warm-up     offered=5/s completed=5/s p50=13.9ms p95=22.3ms p99=26.3ms max=26ms codes={200: 50} cpu(server)=4% cpu(generator)=0%
+== assignment
+assignment  offered=100/s completed=100/s p50=3.6ms p95=5.6ms p99=6.9ms max=11ms codes={200: 1000} cpu(server)=24% cpu(generator)=2%
+assignment  offered=200/s completed=200/s p50=3.4ms p95=4.0ms p99=5.9ms max=10ms codes={200: 2000} cpu(server)=44% cpu(generator)=3%
+assignment  offered=300/s completed=300/s p50=3.2ms p95=6.0ms p99=14.4ms max=41ms codes={200: 3000} cpu(server)=64% cpu(generator)=5%
+assignment  offered=400/s completed=327/s p50=446.8ms p95=2132.5ms p99=2284.6ms max=2339ms codes={200: 4000} cpu(server)=91% cpu(generator)=5%
+assignment: missed the target at 400/s
+assignment  offered=500/s completed=292/s p50=3808.5ms p95=6820.1ms p99=7116.4ms max=7165ms codes={200: 5000} cpu(server)=85% cpu(generator)=4%
+assignment: missed the target at 500/s
+assignment: sustained 300/s (p99 <= 250ms, failures <= 1%)
+== reports, idle service
+report: n=9 median=1130.8ms max=1610.4ms
+== ingestion
+ingestion   offered=5/s completed=5/s p50=13.7ms p95=16.4ms p99=22.0ms max=22ms codes={200: 50} cpu(server)=4% cpu(generator)=0%
+ingestion   offered=10/s completed=10/s p50=14.2ms p95=15.6ms p99=24.0ms max=24ms codes={200: 100} cpu(server)=7% cpu(generator)=0%
+ingestion   offered=20/s completed=20/s p50=13.8ms p95=15.6ms p99=26.7ms max=65ms codes={200: 200} cpu(server)=14% cpu(generator)=1%
+ingestion   offered=30/s completed=30/s p50=13.3ms p95=15.0ms p99=24.7ms max=64ms codes={200: 300} cpu(server)=21% cpu(generator)=1%
+ingestion   offered=40/s completed=40/s p50=13.6ms p95=21.2ms p99=24.1ms max=32ms codes={200: 400} cpu(server)=28% cpu(generator)=1%
+ingestion   offered=50/s completed=50/s p50=12.8ms p95=18.2ms p99=33.1ms max=38ms codes={200: 500} cpu(server)=33% cpu(generator)=1%
+ingestion   offered=60/s completed=60/s p50=12.4ms p95=17.0ms p99=36.4ms max=46ms codes={200: 600} cpu(server)=37% cpu(generator)=1%
+ingestion   offered=80/s completed=80/s p50=12.1ms p95=37.9ms p99=51.8ms max=62ms codes={200: 800} cpu(server)=49% cpu(generator)=2%
+ingestion   offered=100/s completed=100/s p50=28.9ms p95=69.7ms p99=82.8ms max=91ms codes={200: 1000} cpu(server)=77% cpu(generator)=2%
+ingestion   offered=130/s completed=127/s p50=266.3ms p95=274.0ms p99=288.9ms max=318ms codes={200: 1002, 503: 298} cpu(server)=81% cpu(generator)=3%
+ingestion: missed the target at 130/s
+ingestion   offered=160/s completed=156/s p50=261.4ms p95=275.1ms p99=289.4ms max=324ms codes={200: 940, 503: 660} cpu(server)=78% cpu(generator)=3%
+ingestion: missed the target at 160/s
+ingestion: sustained 100/s (p99 <= 250ms, failures <= 1%)
+== reports during ingestion at 60/s
+ingestion   offered=60/s completed=59/s p50=207.3ms p95=281.6ms p99=290.5ms max=300ms codes={200: 591, 503: 9}
+report: n=2 median=5390.2ms max=5390.2ms
+== pauses during ingestion at 60/s
+ingestion   offered=60/s completed=59/s p50=15.8ms p95=238.5ms p99=301.7ms max=347ms codes={200: 588, 503: 12}
+pause: n=119 median=14.2ms max=143.6ms
+== flood of 300 batches/s with an invalid key
+invalid     offered=300/s completed=300/s p50=7.3ms p95=15.7ms p99=21.5ms max=67ms codes={401: 1997, 503: 1003}
+valid       offered=50/s completed=50/s p50=37.8ms p95=96.4ms p99=112.1ms max=122ms codes={200: 500}
+pause: n=86 median=29.3ms max=69.2ms
 
-== assignment, every key checked in PostgreSQL
-assignment  offered=100/s completed=100/s p50=3.4ms p95=4.2ms p99=8.4ms max=16ms codes={200: 1000} cpu(server)=22% cpu(generator)=2%
-assignment  offered=200/s completed=200/s p50=2.6ms p95=3.6ms p99=14.0ms max=29ms codes={200: 2000} cpu(server)=34% cpu(generator)=3%
-assignment  offered=300/s completed=300/s p50=2.4ms p95=3.1ms p99=10.1ms max=36ms codes={200: 3000} cpu(server)=44% cpu(generator)=3%
-assignment  offered=400/s completed=400/s p50=2.2ms p95=3.7ms p99=11.5ms max=42ms codes={200: 4000} cpu(server)=52% cpu(generator)=4%
-assignment  offered=500/s completed=500/s p50=2.1ms p95=17.1ms p99=58.2ms max=81ms codes={200: 5000} cpu(server)=62% cpu(generator)=5%
-assignment  offered=600/s completed=449/s p50=1671.6ms p95=3293.4ms p99=3401.3ms max=3453ms codes={200: 6000} cpu(server)=79% cpu(generator)=4%
+The same machine, the current code (6646369)
+$ python -m benchmarks.service
+cpu: 2 x AMD EPYC 7763 64-Core Processor
+python 3.12.16, postgresql 16.16 (Debian 16.16-1.pgdg13+1), en_US.utf8
+postgresql settings: {'shared_buffers': '128MB', 'work_mem': '4MB', 'random_page_cost': '4', 'jit': 'on'}
+dataset: 1,000,000 exposures, batches of 100 events
+warm-up     offered=50/s completed=50/s p50=3.6ms p95=4.8ms p99=17.3ms max=36ms codes={200: 200} cpu(server)=14% cpu(generator)=2%
+warm-up     offered=5/s completed=5/s p50=12.5ms p95=20.1ms p99=108.7ms max=109ms codes={200: 50} cpu(server)=4% cpu(generator)=0%
+== assignment
+assignment  offered=100/s completed=100/s p50=3.1ms p95=3.9ms p99=4.5ms max=6ms codes={200: 1000} cpu(server)=22% cpu(generator)=2%
+assignment  offered=200/s completed=200/s p50=2.8ms p95=3.4ms p99=4.1ms max=8ms codes={200: 2000} cpu(server)=39% cpu(generator)=4%
+assignment  offered=300/s completed=300/s p50=2.8ms p95=6.2ms p99=49.8ms max=113ms codes={200: 3000} cpu(server)=57% cpu(generator)=5%
+assignment  offered=400/s completed=400/s p50=2.7ms p95=5.9ms p99=25.4ms max=41ms codes={200: 4000} cpu(server)=72% cpu(generator)=7%
+assignment  offered=500/s completed=493/s p50=157.5ms p95=200.9ms p99=215.7ms max=233ms codes={200: 5000} cpu(server)=105% cpu(generator)=7%
+assignment  offered=550/s completed=495/s p50=674.5ms p95=1136.1ms p99=1162.4ms max=1176ms codes={200: 5500} cpu(server)=108% cpu(generator)=7%
+assignment: missed the target at 550/s
+assignment  offered=600/s completed=492/s p50=1157.4ms p95=2158.7ms p99=2225.1ms max=2246ms codes={200: 6000} cpu(server)=108% cpu(generator)=6%
 assignment: missed the target at 600/s
 assignment: sustained 500/s (p99 <= 250ms, failures <= 1%)
-
 == reports, idle service
-report: n=16 median=646.9ms max=717.4ms
-
+report: n=8 median=1311.8ms max=1328.8ms
 == ingestion
-ingestion   offered=5/s completed=5/s p50=10.3ms p95=15.1ms p99=33.1ms max=33ms codes={200: 50} cpu(server)=3% cpu(generator)=0%
-ingestion   offered=10/s completed=10/s p50=9.9ms p95=14.8ms p99=170.4ms max=170ms codes={200: 100} cpu(server)=5% cpu(generator)=0%
-ingestion   offered=20/s completed=20/s p50=9.5ms p95=11.5ms p99=25.2ms max=29ms codes={200: 200} cpu(server)=10% cpu(generator)=1%
-ingestion   offered=30/s completed=30/s p50=10.2ms p95=13.1ms p99=110.7ms max=162ms codes={200: 300} cpu(server)=16% cpu(generator)=1%
-ingestion   offered=40/s completed=40/s p50=10.2ms p95=19.1ms p99=123.0ms max=185ms codes={200: 400} cpu(server)=21% cpu(generator)=1%
-ingestion   offered=50/s completed=50/s p50=10.1ms p95=56.2ms p99=144.8ms max=185ms codes={200: 500} cpu(server)=25% cpu(generator)=1%
-ingestion   offered=60/s completed=60/s p50=8.7ms p95=125.3ms p99=188.7ms max=224ms codes={200: 600} cpu(server)=23% cpu(generator)=1%
-ingestion   offered=80/s completed=80/s p50=7.9ms p95=140.0ms p99=244.5ms max=296ms codes={200: 798, 503: 2} cpu(server)=29% cpu(generator)=1%
-ingestion   offered=100/s completed=100/s p50=7.8ms p95=122.8ms p99=165.8ms max=182ms codes={200: 1000} cpu(server)=36% cpu(generator)=1%
-ingestion   offered=130/s completed=130/s p50=7.4ms p95=135.2ms p99=173.4ms max=191ms codes={200: 1300} cpu(server)=44% cpu(generator)=1%
-ingestion   offered=160/s completed=160/s p50=42.4ms p95=187.0ms p99=251.2ms max=290ms codes={200: 1584, 503: 16} cpu(server)=56% cpu(generator)=2%
+ingestion   offered=5/s completed=5/s p50=13.9ms p95=20.9ms p99=25.5ms max=26ms codes={200: 50} cpu(server)=4% cpu(generator)=0%
+ingestion   offered=10/s completed=10/s p50=13.7ms p95=15.9ms p99=23.7ms max=24ms codes={200: 100} cpu(server)=7% cpu(generator)=0%
+ingestion   offered=20/s completed=20/s p50=12.4ms p95=16.8ms p99=61.4ms max=76ms codes={200: 200} cpu(server)=14% cpu(generator)=1%
+ingestion   offered=30/s completed=30/s p50=12.3ms p95=14.3ms p99=22.5ms max=23ms codes={200: 300} cpu(server)=20% cpu(generator)=1%
+ingestion   offered=40/s completed=40/s p50=12.6ms p95=14.1ms p99=20.8ms max=22ms codes={200: 400} cpu(server)=27% cpu(generator)=1%
+ingestion   offered=50/s completed=50/s p50=12.5ms p95=19.2ms p99=23.8ms max=28ms codes={200: 500} cpu(server)=34% cpu(generator)=1%
+ingestion   offered=60/s completed=60/s p50=11.9ms p95=15.7ms p99=33.5ms max=60ms codes={200: 600} cpu(server)=38% cpu(generator)=2%
+ingestion   offered=80/s completed=80/s p50=11.5ms p95=20.2ms p99=43.7ms max=56ms codes={200: 800} cpu(server)=49% cpu(generator)=2%
+ingestion   offered=100/s completed=100/s p50=16.7ms p95=55.4ms p99=64.7ms max=73ms codes={200: 1000} cpu(server)=70% cpu(generator)=2%
+ingestion   offered=130/s completed=127/s p50=265.9ms p95=272.4ms p99=281.0ms max=318ms codes={200: 1073, 503: 227} cpu(server)=84% cpu(generator)=3%
+ingestion: missed the target at 130/s
+ingestion   offered=160/s completed=156/s p50=260.9ms p95=280.0ms p99=291.2ms max=321ms codes={200: 937, 503: 663} cpu(server)=80% cpu(generator)=3%
 ingestion: missed the target at 160/s
-ingestion: sustained 130/s (p99 <= 250ms, failures <= 1%)
-
-== reports during ingestion at 78/s
-ingestion   offered=78/s completed=78/s p50=10.1ms p95=177.3ms p99=253.0ms max=362ms codes={200: 772, 503: 8}
-report: n=5 median=2035.1ms max=2204.4ms
-
-== pauses during ingestion at 78/s
-ingestion   offered=78/s completed=78/s p50=7.5ms p95=82.5ms p99=154.2ms max=180ms codes={200: 780}
-pause: n=148 median=7.5ms max=163.7ms
-
+ingestion: sustained 100/s (p99 <= 250ms, failures <= 1%)
+== reports during ingestion at 60/s
+ingestion   offered=60/s completed=60/s p50=134.7ms p95=271.1ms p99=281.3ms max=287ms codes={200: 599, 503: 1}
+report: n=2 median=6082.9ms max=6082.9ms
+== pauses during ingestion at 60/s
+ingestion   offered=60/s completed=60/s p50=14.2ms p95=244.6ms p99=295.0ms max=324ms codes={200: 591, 503: 9}
+pause: n=121 median=12.9ms max=110.5ms
 == flood of 300 batches/s with an invalid key
-invalid     offered=300/s completed=300/s p50=2.4ms p95=6.6ms p99=10.8ms max=46ms codes={401: 2943, 503: 57}
-valid       offered=65/s completed=65/s p50=10.8ms p95=458.8ms p99=544.7ms max=594ms codes={200: 648, 503: 2}
-pause: n=127 median=8.5ms max=133.8ms
-
-== assignment, keys cached for 5 seconds (experiment only)
-warm-up     offered=50/s completed=50/s p50=1.4ms p95=3.0ms p99=34.7ms max=54ms codes={200: 200} cpu(server)=5% cpu(generator)=1%
-assignment  offered=100/s completed=100/s p50=1.7ms p95=2.6ms p99=3.8ms max=7ms codes={200: 1000} cpu(server)=7% cpu(generator)=1%
-assignment  offered=200/s completed=200/s p50=1.2ms p95=1.6ms p99=2.4ms max=5ms codes={200: 2000} cpu(server)=12% cpu(generator)=2%
-assignment  offered=300/s completed=300/s p50=1.2ms p95=1.6ms p99=2.0ms max=5ms codes={200: 3000} cpu(server)=18% cpu(generator)=2%
-assignment  offered=400/s completed=400/s p50=1.1ms p95=1.6ms p99=2.2ms max=20ms codes={200: 4000} cpu(server)=24% cpu(generator)=3%
-assignment  offered=500/s completed=500/s p50=1.1ms p95=1.6ms p99=2.4ms max=10ms codes={200: 5000} cpu(server)=30% cpu(generator)=4%
-assignment  offered=600/s completed=600/s p50=1.2ms p95=1.6ms p99=4.0ms max=21ms codes={200: 6000} cpu(server)=37% cpu(generator)=5%
-assignment  offered=800/s completed=800/s p50=1.1ms p95=1.6ms p99=2.8ms max=24ms codes={200: 8000} cpu(server)=47% cpu(generator)=6%
-assignment  offered=1000/s completed=1000/s p50=1.1ms p95=2.0ms p99=4.2ms max=25ms codes={200: 10000} cpu(server)=59% cpu(generator)=7%
-assignment  offered=1200/s completed=1200/s p50=1.1ms p95=2.5ms p99=18.1ms max=37ms codes={200: 12000} cpu(server)=74% cpu(generator)=8%
-assignment  offered=1500/s completed=1500/s p50=1.3ms p95=15.9ms p99=61.8ms max=94ms codes={200: 15000} cpu(server)=92% cpu(generator)=9%
-assignment  offered=2000/s completed=1890/s p50=266.0ms p95=502.0ms p99=596.1ms max=602ms codes={200: 20000} cpu(server)=111% cpu(generator)=10%
+invalid     offered=300/s completed=300/s p50=5.4ms p95=12.0ms p99=18.7ms max=60ms codes={401: 2633, 503: 367}
+valid       offered=50/s completed=50/s p50=26.3ms p95=67.3ms p99=97.9ms max=106ms codes={200: 500}
+pause: n=101 median=21.6ms max=64.7ms
+== assignment from 5 second old memory (rejected design)
+warm-up     offered=50/s completed=50/s p50=2.6ms p95=3.7ms p99=15.8ms max=35ms codes={200: 200} cpu(server)=8% cpu(generator)=1%
+assignment  offered=100/s completed=100/s p50=2.2ms p95=3.4ms p99=3.7ms max=5ms codes={200: 1000} cpu(server)=13% cpu(generator)=2%
+assignment  offered=200/s completed=200/s p50=1.8ms p95=2.5ms p99=3.4ms max=6ms codes={200: 2000} cpu(server)=24% cpu(generator)=4%
+assignment  offered=300/s completed=300/s p50=1.7ms p95=2.3ms p99=2.9ms max=8ms codes={200: 3000} cpu(server)=34% cpu(generator)=5%
+assignment  offered=400/s completed=400/s p50=1.7ms p95=2.2ms p99=2.9ms max=11ms codes={200: 4000} cpu(server)=43% cpu(generator)=7%
+assignment  offered=500/s completed=500/s p50=1.6ms p95=2.1ms p99=3.7ms max=8ms codes={200: 5000} cpu(server)=53% cpu(generator)=9%
+assignment  offered=550/s completed=550/s p50=1.6ms p95=2.1ms p99=4.8ms max=27ms codes={200: 5500} cpu(server)=58% cpu(generator)=9%
+assignment  offered=600/s completed=600/s p50=1.6ms p95=2.1ms p99=6.0ms max=24ms codes={200: 6000} cpu(server)=64% cpu(generator)=10%
+assignment  offered=650/s completed=650/s p50=1.7ms p95=3.4ms p99=18.2ms max=59ms codes={200: 6500} cpu(server)=70% cpu(generator)=10%
+assignment  offered=700/s completed=700/s p50=1.6ms p95=2.2ms p99=16.4ms max=38ms codes={200: 7000} cpu(server)=74% cpu(generator)=11%
+assignment  offered=800/s completed=800/s p50=1.7ms p95=20.5ms p99=85.4ms max=125ms codes={200: 8000} cpu(server)=84% cpu(generator)=12%
+assignment  offered=900/s completed=900/s p50=1.7ms p95=17.5ms p99=39.7ms max=65ms codes={200: 9000} cpu(server)=94% cpu(generator)=13%
+assignment  offered=1000/s completed=996/s p50=18.5ms p95=95.0ms p99=124.0ms max=137ms codes={200: 10000} cpu(server)=106% cpu(generator)=15%
+assignment  offered=1500/s completed=1030/s p50=2198.5ms p95=4374.4ms p99=4544.4ms max=4575ms codes={200: 15000} cpu(server)=104% cpu(generator)=11%
+assignment: missed the target at 1500/s
+assignment  offered=2000/s completed=1044/s p50=4552.5ms p95=8748.8ms p99=9103.4ms max=9165ms codes={200: 20000} cpu(server)=105% cpu(generator)=12%
 assignment: missed the target at 2000/s
-assignment: sustained 1500/s (p99 <= 250ms, failures <= 1%)
+assignment: sustained 1000/s (p99 <= 250ms, failures <= 1%)
