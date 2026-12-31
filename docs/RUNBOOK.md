@@ -110,6 +110,32 @@ Every log line and every scrape names its instance.
   that exists nowhere else.
 - **Escalate if** it happens again on a fresh instance.
 
+## Restore a backup
+
+Use the client tools of PostgreSQL 16. The URLs look like
+`postgresql://user@host/database`, and `SERVER_URL` names any database on the new
+server, usually `postgres`. Back up with:
+
+```sh
+pg_dump --format=custom --file="$BACKUP" "$SOURCE_URL"
+```
+
+Restore into a new database. `createdb` stops if the name is taken, so this cannot
+overwrite anything:
+
+```sh
+createdb --maintenance-db="$SERVER_URL" --template=template0 "$TARGET_NAME"
+pg_restore --single-transaction --no-owner --dbname="$TARGET_URL" "$BACKUP"
+vacuumdb --analyze-only --quiet --dbname="$TARGET_URL"
+```
+
+- **Then:** point the instances at the new database. API keys and experiments work as before.
+- **Events after the backup are missing.** Ask clients to send everything since then again,
+  with the original event IDs. What the backup already has counts as duplicate.
+- **Recovered when:** `/readyz` answers 200 and a report shows the users you expect.
+
+`tests/integration/test_restore.py` runs these exact commands.
+
 ## Change a key
 
 1. `python scripts/api_keys.py issue ingest` prints the new key once.
