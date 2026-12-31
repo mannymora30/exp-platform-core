@@ -63,8 +63,8 @@ nobody outside the project has tested it. CI pins its actions by version tag, no
 ## Do the tests notice?
 
 24 deliberate bugs were planted in the changed code, one at a time. Four survived the
-first round. Two were real gaps and got a test, one showed a comparison that was not needed and
-was removed, and one had changed a documented limit, which is now checked too.
+first round. Three were real gaps and got a test. The fourth showed a comparison that was not
+needed, so it was removed.
 
 ## Open, and accepted for now
 

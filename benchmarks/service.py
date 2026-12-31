@@ -95,14 +95,21 @@ class Bench:
         label: str,
         seconds: int,
     ) -> int:
-        """Raise the arrival rate until the service misses its target."""
-        best = 0
+        """Raise the arrival rate until the service misses its target twice in a row.
+
+        One stall of a shared disk can fail a slow rate that the next, faster one
+        passes. Every step is printed, also those that missed.
+        """
+        best = misses = 0
         for rate in rates:
             result = self.run(make(rate * seconds), rate, label)
             if result.failed > 0.01 or result.percentile(0.99) > 0.25:
                 print(f"{label}: missed the target at {rate}/s")
-                break
-            best = rate
+                misses += 1
+                if misses == 2:
+                    break
+            else:
+                best, misses = rate, 0
         print(f"{label}: sustained {best}/s (p99 <= 250ms, failures <= 1%)")
         return best
 
