@@ -3,9 +3,12 @@ from secrets import token_urlsafe
 from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, column, func, select, table
+from sqlalchemy import Connection, Engine, column, func, select, table
+
+from exp_platform.db.tables import experiments
 
 Scope = Literal["ingest", "admin"]
+Principal = tuple[UUID, str]
 keys = table(
     "api_keys",
     column("id"),
@@ -24,15 +27,39 @@ def digest(token: str) -> bytes:
     return sha256(token.encode("ascii")).digest()
 
 
-def authenticate(engine: Engine, token: str) -> tuple[UUID, str] | None:
+def authenticate(engine: Engine, token: str) -> Principal | None:
     if not token.isascii() or len(token) > 256:
         return None
     query = select(keys.c.id, keys.c.scope).where(
         keys.c.key_hash == digest(token), keys.c.revoked_at.is_(None)
     )
-    with engine.connect() as conn:
+    # A single statement needs no BEGIN and ROLLBACK, which are round trips.
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         row = conn.execute(query).one_or_none()
         return None if row is None else (row.id, row.scope)
+
+
+def authenticate_with_versions(
+    conn: Connection, token: str, wanted: list[str]
+) -> tuple[Principal | None, dict[str, int]]:
+    """Check a key and read configuration versions in one statement.
+
+    Assignment is the busiest request. Both answers have to come from PostgreSQL
+    every time, and this way they cost one round trip and one connection.
+    """
+    named = experiments.c.experiment_key.in_(wanted)
+    query = (
+        select(
+            keys.c.id, keys.c.scope, experiments.c.experiment_key, experiments.c.version
+        )
+        .select_from(keys.outerjoin(experiments, named))
+        .where(keys.c.key_hash == digest(token), keys.c.revoked_at.is_(None))
+    )
+    rows = conn.execute(query).all()
+    principal = (rows[0].id, rows[0].scope) if rows else None
+    return principal, {
+        row.experiment_key: row.version for row in rows if row.experiment_key
+    }
 
 
 def bootstrap(engine: Engine) -> str:

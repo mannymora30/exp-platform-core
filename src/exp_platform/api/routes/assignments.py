@@ -1,62 +1,49 @@
-from collections.abc import Callable
-from threading import Lock
-
 from fastapi import APIRouter, Request
-from sqlalchemy import Engine
+from sqlalchemy import Connection
 
-from exp_platform.api.dependencies import DB, Ingest
+from exp_platform.api.dependencies import DB, Token, permit
 from exp_platform.api.errors import problems
 from exp_platform.api.schemas import Assignment, AssignmentResult, Decisions
-from exp_platform.db.repositories import Record, read
+from exp_platform.db.keys import authenticate_with_versions
+from exp_platform.db.repositories import Missing, Record, read
 from exp_platform.domain.assignment import assign
 
 router = APIRouter(prefix="/v1")
 
 
-class ConfigCache:
-    def __init__(self, clock: Callable[[], float]) -> None:
-        self.clock = clock
-        self._lock = Lock()
-        self._entries: dict[str, tuple[float, Record]] = {}
+class Configurations:
+    """Reuse a configuration only while PostgreSQL says it is current.
 
-    def get(self, db: Engine, key: str) -> Record:
-        with self._lock:
-            now = self.clock()
-            entry = self._entries.get(key)
-            if entry is not None and now < entry[0]:
-                return entry[1]
-        with db.connect() as conn:
-            record = read(conn, key)
-        with self._lock:
-            if now + 5 > self.clock():
-                current = self._entries.get(key)
-                if current is None or current[1].version <= record.version:
-                    self._entries[key] = (now + 5, record)
+    Every change, a pause included, raises the version in the same transaction.
+    So a request that starts after a pause was acknowledged reads the new version,
+    whichever process it reaches, and can never use the old configuration.
+    """
+
+    def __init__(self) -> None:
+        self._records: dict[str, Record] = {}
+
+    def load(self, conn: Connection, key: str, version: int) -> Record:
+        record = self._records.get(key)
+        if record is None or record.version != version:
+            record = self._records[key] = read(conn, key)
         return record
-
-    def age(self) -> float:
-        with self._lock:
-            now = self.clock()
-            return max(
-                (5 - (end - now) for end, _ in self._entries.values() if end > now),
-                default=0.0,
-            )
-
-    def invalidate(self, key: str) -> None:
-        with self._lock:
-            self._entries.pop(key, None)
 
 
 @router.post("/assignments", responses=problems(400, 401, 403, 404, 413, 422, 500, 503))
-def assignments(body: Assignment, request: Request, db: DB, actor: Ingest) -> Decisions:
-    cache: ConfigCache = request.app.state.cache
+def assignments(body: Assignment, request: Request, db: DB, token: Token) -> Decisions:
+    cache: Configurations = request.app.state.configurations
+    with db.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        principal, latest = authenticate_with_versions(conn, token, body.experiments)
+        permit(request, principal, "ingest")
+        if any(key not in latest for key in body.experiments):
+            raise Missing
+        records = [cache.load(conn, key, latest[key]) for key in body.experiments]
     result = []
-    for key in body.experiments:
-        record = cache.get(db, key)
+    for record in records:
         decision = assign(record.config, body.unit_id)
         result.append(
             AssignmentResult(
-                experiment=key,
+                experiment=record.key,
                 version=record.version,
                 reason=decision.reason,
                 variant=decision.variant,

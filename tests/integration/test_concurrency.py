@@ -41,7 +41,9 @@ def test_overlapping_starts_20_times(client: TestClient, db: Engine) -> None:
             assert client.post(BASE, json=draft(name)).status_code == 201
 
         def start(n: int, names: list[str] = names) -> Response:
-            return client.post(f"{BASE}/{names[n]}/start", json={"version": 1})
+            path = f"{BASE}/{names[n]}/start"
+            response: Response = client.post(path, json={"version": 1})
+            return response
 
         outcomes = race(db, "SELECT layers.id", start)
         assert sorted(r.status_code for r in outcomes) == [200, 409]
@@ -67,7 +69,9 @@ def test_concurrent_version_conflict(client: TestClient, db: Engine) -> None:
     path = BASE + "/ranking-v1"
 
     def change(n: int) -> Response:
-        return client.patch(path, json={"version": 1, "traffic_bps": 2000 + n})
+        body = {"version": 1, "traffic_bps": 2000 + n}
+        response: Response = client.patch(path, json=body)
+        return response
 
     results = race(db, "UPDATE experiments", change)
     assert sorted(r.status_code for r in results) == [200, 409]

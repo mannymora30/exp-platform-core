@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
 
 import pytest
 from fastapi.testclient import TestClient
@@ -119,22 +118,13 @@ def test_assignment_order_and_no_writes(
         )
 
 
-@dataclass
-class Clock:
-    now: float = 10.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def test_pause_after_cache_expiry(
+def test_pause_reaches_another_instance_at_once(
     db: Engine, client: TestClient, ingest: dict[str, str]
 ) -> None:
     seed(client)
     path = BASE + "/ranking-v1"
     assert client.post(path + "/start", json={"version": 1}).status_code == 200
-    clock = Clock()
-    with TestClient(create_app(db, clock), headers=ingest) as replica:
+    with TestClient(create_app(db), headers=ingest) as replica:
 
         def decision() -> str:
             response = replica.post(
@@ -143,12 +133,13 @@ def test_pause_after_cache_expiry(
             reason: str = response.json()["assignments"][0]["reason"]
             return reason
 
-        assert decision() == "assigned"
-        assert client.post(path + "/pause", json={"version": 2}).status_code == 200
-        clock.now = 14.999
-        assert decision() == "assigned"
-        clock.now = 15.0
-        assert decision() == "not_running"
+        for version in range(2, 12, 2):
+            assert decision() == "assigned"
+            pause = client.post(path + "/pause", json={"version": version})
+            assert pause.status_code == 200
+            assert decision() == "not_running"
+            resume = client.post(path + "/start", json={"version": version + 1})
+            assert resume.status_code == 200
 
 
 def test_cli_prints_only_once(empty: Engine) -> None:
@@ -211,7 +202,7 @@ def test_50_distinct_requests_are_accepted(
     ]
 
 
-def test_local_cache_invalidates_and_revocation_is_immediate(
+def test_local_changes_and_revocation_are_immediate(
     client: TestClient, db: Engine, ingest: dict[str, str]
 ) -> None:
     seed(client)

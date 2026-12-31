@@ -99,19 +99,15 @@ def get(key: Key, db: DB, actor: Admin) -> Snapshot:
 
 
 @router.patch("/experiments/{key}", responses={**writes, **problems(404)})
-def patch(key: Key, body: Patch, db: DB, actor: Admin, request: Request) -> Summary:
+def patch(key: Key, body: Patch, db: DB, actor: Admin) -> Summary:
     fields = body.model_dump(exclude={"version"}, exclude_unset=True)
     result = repo.change(db, key, body.version, actor, fields)
-    request.app.state.cache.invalidate(key)
     return Summary.model_validate(result.summary())
 
 
 @router.post("/experiments/{key}/{command}", responses={**writes, **problems(404)})
-def change(
-    key: Key, command: Command, body: Version, db: DB, actor: Admin, request: Request
-) -> Summary:
+def change(key: Key, command: Command, body: Version, db: DB, actor: Admin) -> Summary:
     result = repo.change(db, key, body.version, actor, command)
-    request.app.state.cache.invalidate(key)
     return Summary.model_validate(result.summary())
 
 

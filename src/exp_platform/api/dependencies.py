@@ -7,10 +7,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Engine
 
 from exp_platform.api.errors import Problem
-from exp_platform.db.keys import Scope, authenticate
+from exp_platform.db.keys import Principal, Scope, authenticate
 
 
-def engine(request: Request) -> Engine:
+# FastAPI runs a plain function in a worker thread. These two only read memory.
+async def engine(request: Request) -> Engine:
     value: Engine = request.app.state.engine
     return value
 
@@ -31,23 +32,32 @@ def bearer_token(headers: list[str]) -> str | None:
     return token
 
 
+async def present(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+) -> str:
+    token = bearer_token(request.headers.getlist("authorization"))
+    if credentials is None or token is None:
+        raise Problem(401, "unauthorized")
+    return token
+
+
+Token = Annotated[str, Depends(present)]
+
+
+def permit(request: Request, principal: Principal | None, scope: Scope) -> UUID:
+    if principal is None:
+        raise Problem(401, "unauthorized")
+    if principal[1] != scope:
+        raise Problem(403, "wrong-scope")
+    if not request.app.state.limits.allow(principal[0]):
+        raise Problem(429, "rate-limited")
+    return principal[0]
+
+
 def require(scope: Scope) -> Callable[..., UUID]:
-    def check(
-        request: Request,
-        db: DB,
-        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
-    ) -> UUID:
-        token = bearer_token(request.headers.getlist("authorization"))
-        if credentials is None or token is None:
-            raise Problem(401, "unauthorized")
-        principal = authenticate(db, token)
-        if principal is None:
-            raise Problem(401, "unauthorized")
-        if principal[1] != scope:
-            raise Problem(403, "wrong-scope")
-        if not request.app.state.limits.allow(principal[0]):
-            raise Problem(429, "rate-limited")
-        return principal[0]
+    def check(request: Request, db: DB, token: Token) -> UUID:
+        return permit(request, authenticate(db, token), scope)
 
     return check
 

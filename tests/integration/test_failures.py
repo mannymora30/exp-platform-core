@@ -215,3 +215,28 @@ def test_body_limit(client: TestClient, method: str) -> None:
         safe(result, 413)
         if not declared:
             assert "content-length" not in result.request.headers
+
+
+def test_connections_are_reused_under_load(
+    db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Overflow connections are closed after each use and opened again later."""
+    from exp_platform.config import database
+
+    monkeypatch.setenv("EXP_DATABASE_URL", db.url.render_as_string(hide_password=False))
+    engine = database()
+
+    def backends() -> set[int]:
+        open_ = [engine.connect() for _ in range(15)]
+        found = {
+            conn.exec_driver_sql("SELECT pg_backend_pid()").scalar_one()
+            for conn in open_
+        }
+        for conn in open_:
+            conn.close()
+        return found
+
+    try:
+        assert backends() == backends()
+    finally:
+        engine.dispose()

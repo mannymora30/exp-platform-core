@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from random import Random
-from time import monotonic
+from time import monotonic, sleep
 
 import httpx
 from fastapi.testclient import TestClient
@@ -76,15 +76,16 @@ def test_no_instance_assigns_after_an_acknowledged_pause(
 ) -> None:
     """Load the second instance throughout, so its state is as warm as it gets."""
     start(client)
-    decisions: list[tuple[float, object]] = []
+    decisions: list[tuple[float, float, object]] = []
     paused: list[tuple[float, float]] = []
     with pair(db) as (left, right), ThreadPoolExecutor(4) as pool:
-        end = monotonic() + 4
+        end = monotonic() + 8
 
         def load() -> None:
             while monotonic() < end:
                 began = monotonic()
-                decisions.append((began, decide(right, ingest, "visitor-11")["reason"]))
+                reason = decide(right, ingest, "visitor-11")["reason"]
+                decisions.append((began, monotonic(), reason))
 
         jobs = [pool.submit(load) for _ in range(4)]
         version = 3
@@ -92,8 +93,7 @@ def test_no_instance_assigns_after_an_acknowledged_pause(
             reply = left.post(PATH + "/pause", json={"version": version}, headers=admin)
             acknowledged = monotonic()
             assert reply.status_code == 200
-            while monotonic() < acknowledged + 0.1:
-                pass
+            sleep(0.25)
             paused.append((acknowledged, monotonic()))
             reply = left.post(
                 PATH + "/start", json={"version": version + 1}, headers=admin
@@ -104,15 +104,14 @@ def test_no_instance_assigns_after_an_acknowledged_pause(
             job.result()
     late = [
         reason
-        for began, reason in decisions
-        if any(ack < began < resumed for ack, resumed in paused)
+        for began, ended, reason in decisions
+        # One still running at the resume may rightly see the experiment running.
+        if any(ack < began and ended < resumed for ack, resumed in paused)
     ]
     wrong = sum(reason == "assigned" for reason in late)
-    print(
-        f"pauses {len(paused)}, requests begun while paused {len(late)}, wrong {wrong}"
-    )
+    print(f"pauses {len(paused)}, requests inside a pause {len(late)}, wrong {wrong}")
     assert len(late) > 100 and wrong == 0
-    assert any(reason == "assigned" for _, reason in decisions)
+    assert any(reason == "assigned" for *_, reason in decisions)
 
 
 def test_conflicting_commands_leave_one_valid_history(

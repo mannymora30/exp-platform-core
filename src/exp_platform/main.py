@@ -110,7 +110,7 @@ def create_app(
     app = FastAPI(title="Experiment platform", redoc_url=None)
     app.state.engine = engine if engine is not None else database()
     app.state.limits = ops.Limits(clock)
-    app.state.cache = assignments.ConfigCache(clock)
+    app.state.configurations = assignments.Configurations()
     configure_errors(app)
 
     app.add_middleware(Boundary, clock=clock)
@@ -133,7 +133,6 @@ def create_app(
     def metrics(db: DB, actor: Admin) -> Response:
         assert isinstance(db.pool, QueuePool)
         ops.pool.set(db.pool.checkedout())
-        ops.age.set(app.state.cache.age())
         return Response(
             generate_latest(ops.registry), headers={"Content-Type": CONTENT_TYPE_LATEST}
         )

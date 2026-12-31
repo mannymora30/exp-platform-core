@@ -29,9 +29,6 @@ shed = Counter(
     registry=registry,
 )
 pool = Gauge("experiment_pool_used", "Connections checked out", registry=registry)
-age = Gauge(
-    "experiment_cache_age_seconds", "Oldest active configuration", registry=registry
-)
 
 
 class Limits:

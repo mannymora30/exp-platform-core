@@ -75,7 +75,6 @@ def test_privacy(
     metrics = client.get("/metrics").text
     for word in [
         "experiment_pool_used",
-        "experiment_cache_age_seconds",
         "experiment_deadlock_retries_total",
         "variant_mismatches",
         "accepted",
