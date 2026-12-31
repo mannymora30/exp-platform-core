@@ -21,6 +21,9 @@ WITH history AS (
     FROM history h
     -- LEFT JOIN keeps units that bought nothing. They count as zeros.
     LEFT JOIN conversions c ON c.unit_id = h.unit_id AND c.experiment_id = :id
+      -- Always true. It keeps PostgreSQL from swapping the sides, which loses the
+      -- order by unit and spills 200 MB to disk at five million exposures.
+      AND (h.first_seen IS NOT NULL OR c.occurred_at IS NULL)
     CROSS JOIN LATERAL (
         SELECT c.occurred_at >= h.first_seen
            AND c.occurred_at <= h.first_seen + CAST(:span AS interval)
