@@ -4,10 +4,16 @@
 set -euo pipefail
 
 docker build --quiet --pull --tag desk .
-docker build --quiet --tag desk-tests - <<'EOF'
+# apk could not install a PostgreSQL 16 client here, and the restore test needs that
+# version. The test image takes the tools from the official PostgreSQL image.
+docker build --progress plain --tag desk-tests - <<'EOF'
 FROM desk
 USER root
-RUN apk add --no-cache postgresql16-client
+RUN apk add --no-cache krb5-libs libldap lz4-libs zstd-libs
+COPY --from=postgres:16-alpine /usr/local/lib/libpq.so.5 /usr/local/lib/
+COPY --from=postgres:16-alpine /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
+  /usr/local/bin/createdb /usr/local/bin/vacuumdb /usr/local/bin/
+RUN pg_dump --version && pg_restore --version && createdb --version && vacuumdb --version
 RUN uv sync --locked --extra demo --extra dev --no-editable
 USER 10001:10001
 EOF
