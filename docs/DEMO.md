@@ -30,7 +30,8 @@ and can take a minute. The example uses the Dash development server.
 2. Switch to missing-exposures. It is the same change with the same true lift,
    but the new page sends 60% of its buyers to checkout before their exposure
    event is delivered. The report shows a large, highly significant loss. Only
-   the sample ratio check reveals that the data is wrong. In 300 simulated runs
+   the sample ratio check reveals that the data is wrong, and the line below it names
+   the cause: 201 buyers were never recorded as seeing the page. In 300 simulated runs
    of this scenario, the false loss appeared every time and the check caught 289 of
    them, or 96% (`tests/statistical/test_tracking_bug.py`). A lucky split hid the rest.
 3. Enter today's conversion and the smallest lift worth finding, and read how
