@@ -68,7 +68,8 @@ class Boundary:
             await self.app(scope, receive, tagged)
             return
         try:
-            async with self.bodies.read(request) as body:
+            proven = self.admission.proven(request)
+            async with self.bodies.read(request, proven) as body:
                 await self._enter(request, body, batch, tagged)
         except Refused as refusal:
             if refusal.status == 503:

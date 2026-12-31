@@ -40,13 +40,20 @@ class Admission:
         ops.shed.labels(reason).inc()
         return response(request, 503, "ingest-busy")
 
+    def proven(self, request: Request) -> bool:
+        token = bearer_token(request.headers.getlist("authorization"))
+        return token is not None and self._fresh(digest(token))
+
+    def _fresh(self, proof: bytes) -> bool:
+        return self._proven.get(proof, 0) > self.clock()
+
     async def refuse(self, request: Request) -> Response | None:
         """Return a refusal, or None after taking a batch slot."""
         token = bearer_token(request.headers.getlist("authorization"))
         if token is None:
             return response(request, 401, "unauthorized")
         proof = digest(token)
-        if self._proven.get(proof, 0) <= self.clock():
+        if not self._fresh(proof):
             self._proven.pop(proof, None)
             if not self.lookups.acquire(blocking=False):
                 return self._shed(request, "lookup_slots")

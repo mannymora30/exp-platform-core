@@ -136,7 +136,7 @@ scrape_configs:
 | Connections | 15, always open | Six instances fit into PostgreSQL's default of 100 |
 | Batches | 2 running, 32 waiting for up to 250 ms | Leaves threads and connections for the rest |
 | Reports | 2 | Each can hold a connection for ten seconds |
-| Request bodies | 64 KiB each, then 16 MiB shared, 10 s to arrive | A pause always fits |
+| Request bodies | 64 KiB each, then 16 MiB shared by proven keys and 4 MiB by all others, 10 s to arrive | A pause always fits |
 | Requests per key | 1,000 at once, then 500/s | Stops a runaway client. About as much as one process can serve, so it does not divide capacity fairly. |
 | Connect 2 s, pool 1 s, lock 3 s, statement 10 s, readiness 500 ms | | Fail fast, and let reports take longest |
 

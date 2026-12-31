@@ -146,9 +146,12 @@ it was fixed. Commands need a disposable database, as set up in
   190 MiB. They needed no valid key.
 - **Cause:** every body was collected in memory before anything was checked. The limit of
   1 MiB applied per request, not in total, and there was no time limit.
-- **Fix:** one 16 MiB budget for all bodies beyond 64 KiB each, and ten seconds to arrive. The
-  same attack now costs about 50 MiB, and a pause still works during it.
-- **Guard:** `test_unfinished_uploads_cannot_grow_memory_without_limit`
+- **Fix:** a shared budget for everything beyond 64 KiB per body, and ten seconds to arrive.
+  The first version had one budget for all, and a second look showed the next hole: 44
+  uploads without a key used it up, and real batches got 503. Proven keys now have 16 MiB
+  and everyone else 4 MiB. The first attack costs about 10 MiB, and a pause works during it.
+- **Guard:** `test_unfinished_uploads_cannot_grow_memory_without_limit`,
+  `test_uploads_without_a_key_cannot_crowd_out_real_batches`
 
 ## 16. A reused event ID lost an event and called it a duplicate
 

@@ -323,10 +323,10 @@ be refused once during a flood.
 every connection and assignment failed. Now two run per process and the next gets
 `503 report-busy` at once.
 
-**Request bodies.** Each request may hold 64 KiB. Anything beyond that comes out of
-one 16 MiB budget per process, and a body has ten seconds to arrive. A pause is
-tiny, so it always fits. Without this, slow uploads that never finish could grow
-memory without limit, and they need no key.
+**Request bodies.** Each request may hold 64 KiB. Anything beyond that comes out of a
+budget per process: 16 MiB for keys proven in the last minute, 4 MiB for everyone else.
+A body has ten seconds to arrive. A pause is tiny, so it always fits. Without this,
+slow uploads that never finish could grow memory without limit, and they need no key.
 
 **The path.** Admission reads the same `scope["path"]` that the router matches.
 `request.url` is rebuilt from the Host header, which the client controls.

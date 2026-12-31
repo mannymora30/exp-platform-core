@@ -11,7 +11,7 @@ confirmed only if a test failed because of it.
 | 1 | Critical | A second instance ignored an acknowledged pause for up to 5 s: 113 of 113 requests | 0 of more than 400 per run | `test_no_instance_assigns_after_an_acknowledged_pause` |
 | 2 | High | After a ramp, two instances gave one user different answers | Always equal, also after a restart | `test_instances_agree_before_and_after_a_ramp_and_a_restart` |
 | 3 | High | A crafted Host header skipped admission control: 35 batches at once | 2 | `test_no_spelling_of_the_url_skips_admission` |
-| 4 | High | Unfinished uploads without a key grew memory by 190 MiB | About 50 MiB, and bounded | `test_unfinished_uploads_cannot_grow_memory_without_limit` |
+| 4 | High | Unfinished uploads without a key grew memory by 190 MiB | About 10 MiB, and bounded | `test_unfinished_uploads_cannot_grow_memory_without_limit` |
 | 5 | High | 30 slow reports made assignment fail | No failures | `test_slow_reports_do_not_starve_assignment` |
 | 6 | High | A reused event ID lost an event and answered `duplicate` | Rejected as `event_id_conflict` | `test_a_reused_id_with_different_content_is_reported` |
 | 7 | High | Missing exposures looked like a quiet experiment | Counted, warned about, and alerted on | `test_missing_exposures_are_reported_even_when_nothing_else_looks_wrong` |
@@ -45,7 +45,7 @@ the important ones, and lists [suspicions that were not true](FAILURES.md#suspec
 | Can a revoked key still work? | **Conditional** | Not for a request that starts later, on any instance. During a database outage, the last key that scraped `/metrics` still reads counters. |
 | Can test data reach real experiments? | **Conditional** | Tests and benchmarks create and drop their own databases, and the demo checks the name. An operator with the credentials can still insert anything. |
 | Can the open console be exposed by accident? | **No** | It answers only to localhost. Someone who forwards the port on purpose and sets the Host header gets in, so it is not a login. |
-| Can overload exhaust memory? | **Conditional** | Each connection may hold 64 KiB for ten seconds, and everything beyond that shares 16 MiB. Queues are bounded. The number of connections is not, so the open-file limit or a proxy has to bound it. |
+| Can overload exhaust memory? | **Conditional** | Each connection may hold 64 KiB for ten seconds, and everything beyond that shares 20 MiB. Queues are bounded. The number of connections is not, so the open-file limit or a proxy has to bound it. |
 | Does the service recover from an outage? | **Yes** | Without a restart. `test_outage_and_recovery`, and the long test. |
 
 ## What was scanned

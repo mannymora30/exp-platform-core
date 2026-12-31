@@ -1,5 +1,6 @@
 """One kind of traffic must not be able to take down another."""
 
+import json
 import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -11,6 +12,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from test_event_delivery import server
 from test_events import EXP, PATH, item, start
+
+from exp_platform.api.bodies import FREE_BODY
 
 BLOCK = "LOCK TABLE exposures IN ACCESS EXCLUSIVE MODE"
 
@@ -101,3 +104,39 @@ def test_unfinished_uploads_cannot_grow_memory_without_limit(
     print(f"150 unfinished 1 MB uploads grew memory by {grown:.0f} MiB")
     assert pause.status_code == 200
     assert grown < 80
+
+
+def test_uploads_without_a_key_cannot_crowd_out_real_batches(
+    client: TestClient, db: Engine, ingest: dict[str, str]
+) -> None:
+    start(client)
+    head = b"POST /v1/exposures:batch HTTP/1.1\r\nHost: x\r\n"
+    head += b"Content-Length: 1048576\r\nAuthorization: Bearer made-up\r\n\r\n"
+    sockets = []
+    with server(db) as (_, api):
+
+        def refused(size: int) -> bool:
+            """Leave an upload unfinished, and see whether it is turned away."""
+            address = ("127.0.0.1", int(api.base_url.port or 0))
+            sockets.append(socket.create_connection(address))
+            sockets[-1].sendall(head + b" " * size)
+            sockets[-1].settimeout(0.02)
+            try:
+                return bool(sockets[-1].recv(1))
+            except OSError:
+                return False
+
+        first = api.post(EXP, json={"items": [item()]}, headers=ingest)
+        assert first.status_code == 200
+        # Large uploads first, then smaller ones until not even those fit.
+        while not refused(1_000_000):
+            pass
+        while not refused(100_000):
+            pass
+        full = {"items": [item(unit_id="u" * 100) for _ in range(500)]}
+        assert len(json.dumps(full)) > 2 * FREE_BODY
+        replies = [api.post(EXP, json=full, headers=ingest) for _ in range(5)]
+        for raw in sockets:
+            raw.close()
+    print(f"{len(sockets)} uploads without a key, then", replies)
+    assert [r.status_code for r in replies] == [200] * 5
