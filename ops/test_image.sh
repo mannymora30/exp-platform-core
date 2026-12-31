@@ -14,7 +14,7 @@ COPY --from=postgres:16-alpine /usr/local/lib/libpq.so.5 /usr/local/lib/
 COPY --from=postgres:16-alpine /usr/local/bin/pg_dump /usr/local/bin/pg_restore \
   /usr/local/bin/createdb /usr/local/bin/vacuumdb /usr/local/bin/
 # Without version 16 the restore test would be skipped, so stop here instead.
-RUN for tool in pg_dump pg_restore; do $tool --version | grep " 16\."; done
+RUN pg_dump --version | grep " 16\." && pg_restore --version | grep " 16\."
 COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 RUN uv sync --locked --extra demo --extra dev --no-editable
 USER 10001:10001
