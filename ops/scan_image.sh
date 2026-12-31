@@ -27,12 +27,12 @@ for base in alpine debian; do
     + "\($all | map(.VulnerabilityID) | unique | length) distinct, "
     + "\($all | map(select((.FixedVersion // "") != "")) | length) with a fix",
     ($all | group_by(.Severity)[] | "  \(.[0].Severity): \(length)"),
-    ($all | map(select(.Severity == "HIGH" or .Severity == "CRITICAL"))
+    ($all | map(select(.Severity == "HIGH" or .Severity == "CRITICAL" or .Status == "fixed"))
       | group_by(.VulnerabilityID)[]
-      | "  \(.[0].VulnerabilityID) \(.[0].Status) \(map(.PkgName) | unique | join(","))")
+      | "  \(.[0].VulnerabilityID) \(.[0].Severity) \(.[0].Status) "
+      + "\(map("\(.PkgName) \(.InstalledVersion)") | unique | join(", "))")
   ' /tmp/scan.json
 done
 
 echo "alpine packages:"
-docker run --rm --entrypoint apk scan-alpine list --installed 2>/dev/null |
-  cut -d' ' -f1 | sort | paste -sd' '
+docker run --rm --entrypoint apk scan-alpine info --verbose | sort | paste -sd' '
