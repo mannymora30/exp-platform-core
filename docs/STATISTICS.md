@@ -66,3 +66,9 @@ conservative and cannot guarantee nominal coverage for heavier tails.
 No interval was widened. Quality fails on SRM failure, more than 1%
 excluded users or more than 1% mismatched exposure events. A clean flag
 with insufficient data means no detected failure. Check maturity separately.
+
+Every check above looks at exposed users. If exposures get lost for all variants alike,
+the split stays healthy and the lift is measured on whoever is left. The report
+therefore also counts buyers without an exposure and warns above 1% of buyers. It is a
+warning, not a failure: a client may record purchases of users who are not in the test.
+Lost exposures of users who bought nothing leave no trace at all.

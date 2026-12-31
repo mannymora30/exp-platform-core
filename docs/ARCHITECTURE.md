@@ -8,6 +8,20 @@ This is a portfolio project, not a deployed service. See also the
 [schema](../migrations/versions/0001_initial.py), the [HTTP contract](API.md) and
 the [measurements](PERFORMANCE.md).
 
+Each section is a decision record: context, choice, alternatives, cost, and what
+would change it.
+
+| Decision | Where | Evidence |
+|---|---|---|
+| PostgreSQL is the only coordinator. No Redis, queue or lock service. | [§1](#1-one-service-one-database), [§7](#7-several-instances-one-truth) | `test_instances.py`, two real processes |
+| Assignment is a pure function of three hashes | [§2](#2-stable-assignment-and-mutual-exclusion) | `test_assignment_properties.py`, golden vectors |
+| Constraints, not application checks, protect the rules that matter | [§3](#3-lifecycle-concurrency-and-audit) | `test_overlapping_starts_20_times` |
+| One transaction per batch, acknowledged after commit | [§4](#4-event-durability-and-late-arrival) | `test_faults.py`, connection cut at each step |
+| Only deadlocks are retried by the server | [§4](#which-failures-are-retried) | `test_real_deadlock_replay`, `test_permanent_errors_end_and_do_not_block_the_next_batch` |
+| Reports have two slots per process | [§6](#6-admission-control) | `test_slow_reports_do_not_starve_assignment` |
+| No assignment after an acknowledged pause, on any instance | [§7](#7-several-instances-one-truth) | `test_no_instance_assigns_after_an_acknowledged_pause` |
+| Revocation is immediate, and the console answers only to localhost | [§8](#8-operations-and-access) | `test_revoking_a_key_never_splits_a_batch`, `test_callback` |
+
 ## 1. One service, one database
 
 **Context.** Assignment needs a fast read path. Event acknowledgement needs
@@ -31,8 +45,10 @@ not deployment. Downgrade leaves the shared btree_gist extension installed.
 without a measured bottleneck. One database makes transactions easy to reason
 about but ties ingestion and report capacity together.
 
-**Revisit when** measured report load competes with event writes. Profile
-query plans and connection pressure before adding a read replica or rollups.
+**Revisit when** reports hurt assignment even with two report slots. The
+[mixed workload](PERFORMANCE.md) shows where that starts. A read replica would
+then take reports off the primary. Its cost is lag: a report could miss the newest
+events and would have to say how old its data is.
 
 ## 2. Stable assignment and mutual exclusion
 
@@ -121,8 +137,16 @@ the treatment is seen. Validate each batch item; do not discard valid items
 because a neighbor failed. At most 500 items. Use one multi-row INSERT with
 ON CONFLICT DO NOTHING and RETURNING per event kind. Count returned rows as
 accepted and valid non-inserts as duplicates. A repeated UUID within a batch
-has one winner, the first valid occurrence. Treat the UUID as the identity,
-not the payload. There is no cross-kind uniqueness constraint.
+has one winner, the first valid occurrence. There is no cross-kind uniqueness
+constraint.
+
+The UUID is the identity. If a stored ID arrives again with a different user,
+variant, time or amount, the stored row stays and the item is rejected as
+event_id_conflict. Counting it as a duplicate would hide a client bug that loses
+an event each time. A second query in the same transaction finds these, and it
+runs only when a batch contains a duplicate. IDs are kept as long as the events
+are, so there is no expiry after which an old retry would count twice. A batch is
+either committed or absent. There is no pending state that a crash could leave behind.
 
 Reject invalid UTF-8 and malformed JSON at the request boundary (400).
 For decoded items reject NUL and unpaired surrogate escapes before binding.
@@ -159,6 +183,20 @@ the insert checks lifecycle cutoffs against its statement snapshot. A racing
 stop may commit later, so reporting checks cutoffs again. A concurrent ramp
 can change eligibility between configuration read and insertion. Expected
 variant records the mapping at that read, without claiming historical traffic.
+
+### Which failures are retried
+
+| Failure | Outcome known? | Who retries |
+|---|---|---|
+| Deadlock (40P01) | Yes, rolled back | The server, at most three attempts with random backoff |
+| Connection lost, also during commit | **No** | The client, with the same event IDs. The server answers 503. |
+| Lock, statement or pool timeout | Yes, rolled back | The client, after Retry-After |
+| Invalid data, wrong state, constraint or schema error | Yes | Nobody. The answer is final. |
+
+The server never repeats a transaction whose commit may have succeeded. For a batch
+that would be safe, but the client has to handle a lost reply anyway, and two retry
+loops would multiply each other. For a lifecycle command a repeat would be wrong: it
+would fail on its own version. The client reads the experiment again and decides.
 
 **Alternative and cost.** A background task or memory queue could lose an
 acknowledged event on restart. Commit before responding. A database round
@@ -281,26 +319,73 @@ starved pauses. Refusing instantly was the second, and it turned away batches
 while the process was mostly idle. Limits are per process, and a brand new key can
 be refused once during a flood.
 
+**Reports.** A report holds a connection for up to ten seconds. Thirty at once took
+every connection and assignment failed. Now two run per process and the next gets
+`503 report-busy` at once.
+
+**Request bodies.** Each request may hold 64 KiB. Anything beyond that comes out of
+one 16 MiB budget per process, and a body has ten seconds to arrive. A pause is
+tiny, so it always fits. Without this, slow uploads that never finish could grow
+memory without limit, and they need no key.
+
+**The path.** Admission reads the same `scope["path"]` that the router matches.
+`request.url` is rebuilt from the Host header, which the client controls.
+
 **Revisit when** a gateway in front of the service can authenticate and limit
 clients.
 
-## 7. Operations and access
+## 7. Several instances, one truth
+
+**Context.** Any instance may receive any request. If each remembers the
+configuration for a few seconds, two of them can give one user different answers,
+and a paused experiment keeps running wherever the pause did not arrive.
+
+**Choice.** Every assignment reads the key and the configuration version from
+PostgreSQL, in one statement. An instance reuses a configuration it has parsed
+only if that version is still current.
+
+```mermaid
+sequenceDiagram
+  participant O as Operator
+  participant A as Instance A
+  participant P as PostgreSQL
+  participant B as Instance B
+  O->>A: pause, version 3
+  A->>P: update to version 4, write audit row, commit
+  P-->>A: committed
+  A-->>O: 200, paused
+  Note over B: still remembers version 3
+  B->>P: key valid? which version?
+  P-->>B: yes, version 4
+  B->>P: read the configuration
+  B-->>B: not_running
+```
+
+**The contract.** Once a pause is acknowledged, no request that starts afterwards is
+assigned, on any instance. A request already in progress may still finish. A client
+that stores its own copy of an assignment is outside this promise, and so is an
+exposure it sends later: events are accepted during a pause.
+
+**Alternative and cost.** The original specification asked for a five-second cache
+and a documented delay. With two processes, 113 of 113 requests after an acknowledged
+pause were still assigned, and an emergency stop is the wrong place for a delay.
+LISTEN/NOTIFY or a shared cache would be faster to read but can miss a message. The
+cost of the choice is that assignment needs the database, which it already did to
+check the key. If PostgreSQL is down, assignment answers 503 rather than guess.
+
+**What is still per process:** rate limits, batch slots, report slots, the body
+budget and the metrics. Two instances allow twice as much. Each keeps up to 15
+connections, so PostgreSQL's default limit of 100 allows six instances with
+room for an operator. Use a connection pooler beyond that.
+
+**Revisit when** the version read becomes the bottleneck.
+
+## 8. Operations and access
 
 **Context.** Operators must distinguish an unavailable database from a dead
 process and diagnose errors without putting identifiers in telemetry.
 
-**Choice.** Cache assignment configurations per process for five seconds
-using a monotonic clock. Read the authoritative configuration for writes.
-A pause can take up to five seconds to apply everywhere. Invalidate local
-entries after commit. The TTL starts before the read; an in-flight read can
-race invalidation but cannot extend the stale window. Authentication never
-uses this cache. A stopped range can be reused immediately. The
-database prevents simultaneous active reservations, not stale assignments
-served by another process or held by a client. A five-second drain would
-not bound client retention. Document this limitation and encourage clients
-to reassign rather than caching decisions indefinitely.
-
-The first key comes from the offline scripts/bootstrap_admin.py command. Under an
+**Choice.** The first key comes from the offline scripts/bootstrap_admin.py command. Under an
 exclusive bootstrap lock (SHARE ROW EXCLUSIVE on api_keys), refuse if an
 admin key already exists, even a revoked one. Generate
 one high-entropy key, commit only its digest, then print the key once to
@@ -310,29 +395,38 @@ fails after commit, use a separate privileged revocation and rotation
 procedure rather than issuing a second first key.
 
 Every request checks its key in PostgreSQL, so a revoked key stops at once.
-Caching keys for five seconds would raise assignment throughput from 500 to
-1,500 requests a second on the benchmark machine. Immediate revocation was
-judged worth more than that.
+A batch that passed the check just before a revocation still commits as a whole. The
+next request fails with 401 and stores nothing. To rotate, issue the new key, switch
+the clients, then revoke the old one. Retries keep their event IDs, so a batch sent
+once with each key is stored once.
 
 Store only digests of high-entropy API keys. Check revocation and scope,
 then use an in-process token bucket per key. Limits are per instance, not
-global. Use a server-generated request ID and JSON logs with a route name,
-status and duration. Never log bodies, raw unit IDs or credentials.
+global. Use a server-generated request ID and JSON logs with the instance, process,
+route name, status, duration and error code. Never log bodies, raw unit IDs or
+credentials.
 Prometheus labels use bounded route names, status classes and reason codes.
 Expose request latency, rejection counts, mismatch counts and database
 failures. Liveness does no database I/O. Readiness probes PostgreSQL with a
 short timeout. Dash reads the API, not tables.
 
-**Alternative and cost.** A shared cache or rate limiter adds a dependency
-and outage mode. Local state is simpler but allows stale reads and a higher
-aggregate rate across replicas. The readiness check measures storage access,
-not correctness of every query.
+`/metrics` needs an admin key, which cannot be checked while the database is down.
+That is when metrics matter most, so the key of the last successful scrape keeps
+working until the database is back. Nobody can have revoked it in the meantime.
 
-**Revisit when** multiple instances require a hard global limit or a faster
-pause. Measure cache lag and test readiness with the database unavailable.
+The console has no login. It answers only requests for localhost or 127.0.0.1, so a
+port published by mistake serves nothing, and neither does another web page that
+points its own domain at this machine. The demo refuses to write synthetic data into a
+database whose name does not contain "demo".
+
+**Alternative and cost.** A shared rate limiter adds a dependency and an outage
+mode. Local limits allow a higher total rate with more instances. The readiness
+check measures storage access, not correctness of every query.
+
+**Revisit when** multiple instances require a hard global limit.
 Keep administrative and runtime database grants separate.
 
-## 8. Retention and erasure
+## 9. Retention and erasure
 
 **Context.** Unit IDs can identify people. Append-only triggers currently
 block even legitimate erasure. No purge path exists.

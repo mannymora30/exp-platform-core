@@ -21,6 +21,16 @@ databases and install `btree_gist`.
 Tests marked `benchmark` assert wall-clock limits, so CI leaves them out. Run
 them on a quiet machine with `uv run pytest -m benchmark -s`.
 
+Benchmarks take 10 to 30 minutes each and need Linux. The last one kills and restarts
+the PostgreSQL container it is given, so use a disposable one.
+
+```sh
+uv run python -m benchmarks.service
+uv run python -m benchmarks.report 1 5 10 --plan
+uv run python -m benchmarks.mixed
+uv run python -m benchmarks.soak exp-test-db
+```
+
 The Spark job needs Java 17 and a 400 MB download, so it is a separate extra:
 
 ```sh
@@ -47,6 +57,11 @@ uv run python scripts/api_keys.py issue ingest
 uv run uvicorn exp_platform.main:create_app --factory --no-access-log
 ```
 
+Start the last command again with `--port 8001` for a second instance on the same
+database. They need no knowledge of each other. See
+[the contract](ARCHITECTURE.md#7-several-instances-one-truth) and
+[the limits](RUNBOOK.md#limits-per-process).
+
 `scripts/api_keys.py` also has `list` and `revoke <id>`. Key management is an
 offline tool on purpose: there is no HTTP route that can mint a key.
 
@@ -61,7 +76,7 @@ offline tool on purpose: there is no HTTP route that can mint a key.
 | `src/exp_platform/api/` | Routes, request validation, errors and admission control |
 | `migrations/` | The only source of the schema |
 | `dashboard/` | Dash console and seeded demo. Uses the HTTP API only. |
-| `benchmarks/` | Load generator and report timings. See [PERFORMANCE.md](PERFORMANCE.md). |
+| `benchmarks/` | Load generator, report timings, mixed workloads and the half-hour test. See [PERFORMANCE.md](PERFORMANCE.md). |
 | `pipelines/` | Spark job for reports too large for one query |
 | `ops/` | Alert rules and their tests |
 | `tests/` | `unit`, `integration` (real PostgreSQL), `statistical`, `dashboard`, `spark`, `browser` |

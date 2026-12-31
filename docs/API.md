@@ -333,7 +333,9 @@ Money uses the currency's minor unit. Rates and lifts are fractions.
 A null arm mean means there was no usable interval. Read warnings before
 interpreting estimates. Only failed SRM or exclusions or mismatches above 1% fail quality. A failed
 ratio check puts sample_ratio_mismatch first. See [statistics](STATISTICS.md)
-for thresholds and limitations.
+for thresholds and limitations. `buyers_without_exposure` counts users with a purchase
+but no exposure that counts. Above 1% of buyers it is also a warning, because the
+client is probably losing exposures.
 
 ### Plan the size first
 
@@ -390,6 +392,7 @@ Content-Type: application/problem+json
 ```
 
 All request-level errors follow RFC 9457. Bodies over 1 MiB return 413.
+A body that takes longer than 10 seconds to arrive returns 408 (`body-timeout`).
 Unexpected database errors return 500 with a request ID, not SQL details. Malformed JSON or invalid UTF-8
 returns 400. Valid JSON that fails field validation returns 422. Return 401 for absent or invalid
 keys, 403 for a wrong scope, 404 for unknown resources, 409 for version,
@@ -406,10 +409,16 @@ validated again against current lifecycle cutoffs, so a previously
 accepted item outside a newly applied stop cutoff can be rejected.
 No counts are returned for a transaction that fails to commit.
 
+If an ID is already stored for a different user, variant, time or amount, the stored
+event stays and the item is rejected as `event_id_conflict`. The client is reusing IDs.
+In every answer, accepted + duplicate + rejected equals the number of items sent.
+
 ### Which 503 is it?
 
 | `type` ends with | Meaning | What to do |
 |---|---|---|
 | `ingest-busy` | The process is at its batch limit. Nothing was stored. | Wait for `Retry-After`, add jitter, resend the same event IDs. |
+| `server-busy` | Too many large or unfinished uploads. | The same. |
+| `report-busy` | Two reports already run on this instance. | Wait for `Retry-After`. |
 | `report-timeout` | This report passed the 10 second statement limit. | Do not retry in a loop. See [the supported size](PERFORMANCE.md). |
 | `storage-unavailable` | PostgreSQL is unreachable, out of connections or waited too long for a lock. | Retry with backoff. Check `/readyz`. |

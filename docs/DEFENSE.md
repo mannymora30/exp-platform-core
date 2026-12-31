@@ -1,4 +1,4 @@
-# Fifteen questions to answer out loud
+# Eighteen questions to answer out loud
 
 The hardest questions a reviewer could ask about this code. Each names the file
 or test that holds the evidence. The answers are left out on purpose.
@@ -29,7 +29,14 @@ or test that holds the evidence. The answers are left out on purpose.
     `db/results.py`, `test_repeated_reports_never_use_a_generic_plan`
 13. Why refuse a batch in middleware rather than with a semaphore in the route?
     `api/admission.py`, `test_pause_under_pressure`
-14. Caching API keys makes assignment much faster. Why was it rejected?
-    `benchmarks/variants.py`, `docs/PERFORMANCE.md`
-15. What fails first at ten times the load, and what would you change?
+14. Assigning from memory would be faster. Why does every request ask PostgreSQL?
+    `api/routes/assignments.py`, `benchmarks/variants.py`,
+    `test_no_instance_assigns_after_an_acknowledged_pause`
+15. The connection dies while a batch commits. What does the server know, what does the
+    client know, and who retries? `db/transactions.py`,
+    `test_a_retry_is_safe_wherever_the_connection_dies`
+16. All tests passed, and the service still collapsed under mixed traffic. Why?
+    `docs/FAILURES.md` number 12, `config.py`, `benchmarks/mixed.py`
+17. Which mistakes can this service not detect? `docs/REVIEW.md`, `docs/STATISTICS.md`
+18. What fails first at ten times the load, and what would you change?
     `docs/PERFORMANCE.md`, `pipelines/spark_report.py`
