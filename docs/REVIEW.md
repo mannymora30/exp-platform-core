@@ -55,10 +55,17 @@ the important ones, and lists [suspicions that were not true](FAILURES.md#suspec
 | pip-audit | Every locked dependency | 6 advisories before the upgrade, none after |
 | gitleaks 8.24.3 | 97 commits, all branches | Nothing found |
 | bandit | `src`, `dashboard`, `scripts`, `pipelines`, `benchmarks` | Low notes, and two warnings about SQL built from a string. Both join fixed text only, never request data. |
-| trivy | The container image, `ops/scan_image.sh` | None critical. 54 high findings in Debian's own packages, none with a fix available yet, so they remain open. None in the Python packages. |
+| trivy 0.77.0 | The container image, `ops/scan_image.sh` | None on Alpine. The Debian image it replaced had 255, of which 54 high and none with a fix. |
 
 All were run by hand on December 31, 2026. No scanner proves that a program is safe, and
 nobody outside the project has tested it. CI pins its actions by version tag, not by commit.
+
+**Zero is not a clean bill.** Trivy lists
+[no unfixed problems for Alpine](https://trivy.dev/docs/dev/coverage/os/alpine/), but it does
+for Debian, so the two counts are not equal measures. What does count: glibc, systemd, dpkg,
+perl, login and mount, which had many of the Debian findings, are not in the Alpine image. SQLite is, in version
+3.54.1. One Debian finding, CVE-2026-159452, names every version before 3.55.0, so it may
+apply without being listed. The service does not load SQLite.
 
 ## Do the tests notice?
 

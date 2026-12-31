@@ -12,6 +12,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy --strict
 uv run pytest -q -m "not benchmark"
+ops/test_image.sh  # the same tests inside the shipped image
 ```
 
 Tests create their own database and drop only that one. They never touch the

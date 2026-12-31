@@ -136,7 +136,11 @@ vacuumdb --analyze-only --quiet --dbname="$TARGET_URL"
   with the original event IDs. What the backup already has counts as duplicate.
 - **Recovered when:** `/readyz` answers 200 and a report shows the users you expect.
 
-`tests/integration/test_restore.py` runs these exact commands.
+`tests/integration/test_restore.py` runs these exact commands, then starts the service on
+the copy while the source is closed. By hand, on a machine with two CPUs and both
+databases on one server, the restore took 6 s for 1.15 million events and 28 s for 5.75
+million. This shows one full restore, not a complete recovery plan: nothing here schedules
+backups, copies them elsewhere or restores to a point in time.
 
 ## Change a key
 

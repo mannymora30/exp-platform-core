@@ -135,15 +135,17 @@ regression tests.
   correctness tests but has no scheduler or large-scale benchmark.
 - One PostgreSQL. If it is down, assignment answers 503 rather than guess.
 - Rate, batch, report and memory limits are per process.
-- The two instances ran on one machine. Cross-host behavior and backup restoration
-  were not tested.
+- The two instances ran on one machine. Cross-host behavior was not tested.
+- [One restore path](docs/RUNBOOK.md#restore-a-backup) was tested: a full backup into a new
+  database on the same server. Losing a server, standby databases and restoring to a
+  point in time were not.
 - The test plan is fixed-horizon: results are valid once, at the planned sample size.
 - Revenue intervals can be too narrow with few buyers. The report warns below 1,000 per
   variant.
 - There is no way to erase one person's events yet, so use synthetic data only. The
   dashboard has no login. Compose publishes it only on loopback.
-- The [image review](docs/REVIEW.md#what-was-scanned) found unresolved high-severity
-  findings in base system packages. The demo is for an isolated local host.
+- The [image scan](docs/REVIEW.md#what-was-scanned) reports nothing for the Alpine image, but
+  the scanner does not list unfixed Alpine problems. The demo is for an isolated local host.
 
 ## What I would do next
 
