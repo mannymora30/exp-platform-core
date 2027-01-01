@@ -114,6 +114,39 @@ Each invocation prints six pairs and a summary. To combine runs, divide each
 candidate p99 by its paired baseline p99 and pass the ratios in table order
 to `interval` in `benchmarks/paired.py` (10,000 resamples, seed 7).
 
+### Where did the 138.3 ms go?
+
+In [A2, pair 2](https://github.com/mannymora30/exp-platform-core/actions/runs/52970924219/job/164006430815),
+all 4,000 assignments and all three reports returned HTTP 200 on each version.
+
+| Assignment latency | Median | p95 | p99 |
+|---|---:|---:|---:|
+| Baseline | 3.4 ms | 4.8 ms | 9.3 ms |
+| Candidate | 3.2 ms | 5.2 ms | 138.3 ms |
+
+The median barely moved. The delay was concentrated in the slowest few percent of
+requests. The benchmark kept percentiles, not individual timings, so it cannot
+tell us where those requests waited.
+
+**To investigate a recurrence**, repeat the paired run above in a disposable checkout
+with the temporary measurements below. First run without them as a control. Use
+`--pairs 1` for a quick check, then the full six pairs.
+
+1. In [the load generator](../benchmarks/load.py), save each assignment's time
+   from scheduled arrival to send and from send to reply. Match the reply's
+   `X-Request-ID` to `request.state.request_id` on [the server](../src/exp_platform/main.py).
+   Sort by total latency and inspect the slowest 40 of 4,000, not separate percentiles
+   for each step.
+2. In [`current`](../src/exp_platform/api/routes/assignments.py), use
+   `perf_counter_ns()` immediately before and after `db.connect()` and
+   `authenticate_with_versions()`. Record both durations and the number of connections
+   checked out before acquisition, keyed by request ID. Buffer samples in memory and
+   write them at process exit. The benchmark discards server stderr.
+3. A long checkout with all 15 slots busy suggests pool contention. It does not prove it:
+   [checkout can also check connection health](../src/exp_platform/config.py).
+   A long key/version lookup includes the database round trip, not just SQL execution.
+   If both are short, inspect the send delay and the rest of the request before tuning PostgreSQL.
+
 ## Half an hour with failures
 
 Two instances, 100 assignments/s, 8 batches/s of exposures with as many batches of purchases,
